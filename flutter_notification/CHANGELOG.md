@@ -1,3 +1,30 @@
+## 0.5.0
+
+* 新增**单条持续时间**：`show` / `custom` / `success` / `error` / `warning` /
+  `info` / `loading` / `update` 都能直接传 `duration`，覆盖全局样式，不用
+  `copyWith` 复制一整份 `NotificationStyle`。`clearDuration: true` 清掉单条时长、
+  回到全局；`handle.update(duration: ...)` 会重新计时。卡片只在这条时长真的变了
+  时才重置倒计时。
+* 修掉**整张卡片悬停变色**：铺满卡片的 `InkWell` 默认拿 `Theme.hoverColor`，
+  现在显式设为透明；只保留悬停暂停与按钮自己的 hover。
+* 所有 padding / spacing 收成 **4 的倍数**：`padding` 默认
+  `fromLTRB(16, 12, 8, 12)`、`actionPadding` 左右 14 → 16；图标与正文、正文与
+  关闭按钮、标题行距、按钮折行距一并调整。`style.padding` 本来就作用于正文和
+  按钮那一整块，README 里补了示例说明。
+* 卡片之间默认 `spacing` 16 → 12：阴影已经换成居中的轻投影，不需要留那么宽的
+  缝；想回到原来的松排版就传 `spacing: 16`。
+* 带 `content` 的通知（含 `custom()`）默认 `kind` 改成 `plain`：不再自动配 i
+  图标和蓝色语义色。想保留语义外观就显式传 `kind`。
+* 去掉关闭按钮的 `tooltip: '关闭'`：鼠标悬停时不再弹提示气泡。
+* 投影改回自绘：`Material.elevation` 天生向下偏，底部重、上面几乎没有；现在
+  用 `ColorScheme.shadow` 8% + `blurRadius: 12` + **零 offset** 的居中阴影，
+  上下一样轻。`elevation` 字段名保留当强度旋钮（0 = 不要阴影），裁剪盒余量
+  跟着模糊半径走。
+* README 补「单条持续时间」整节；测试 30 → 40（单条时长覆盖 / 比全局更长 /
+  update 重计时 / 悬停无底色 / 关闭按钮无 tooltip / 自定义内容默认无图标 /
+  默认卡片间距 12 / padding 生效且为 4 的倍数 / 阴影居中且够轻 /
+  `elevation: 0` 完全没有阴影）。
+
 ## 0.4.1
 
 * `radius` 默认 14 → 8。通知卡片不大（默认 360 宽、正文两行），14 的圆角显得

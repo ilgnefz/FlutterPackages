@@ -1,6 +1,6 @@
 name: flutter_time_picker
 description: "Compact anchored time picker for Flutter — inline-editable time on the left, a two-ring dial (minutes outside, hours inside) on the right, no full-screen dialog."
-version: 0.2.1
+version: 0.2.3
 homepage:
 
 environment:

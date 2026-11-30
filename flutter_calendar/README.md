@@ -101,6 +101,14 @@ CalendarPanel(
 )
 ```
 
+面板阴影不用 `Material.elevation`（它只在底部可见），而是一圈没有 offset 的
+居中轻投影；`elevation: 0` 可以彻底关掉，默认 8，数值只调浓淡不产生方向偏移。
+
+标题「2026年11月」和年份列表会**继承应用的 `ThemeData.fontFamily`**（比如
+`微软雅黑`），数字和汉字用同一款字体、不会高低不齐；应用没配字体时库才回退到
+微软雅黑 / 苹方 / Noto Sans SC。想单独换就在 `headerTextStyle` /
+`yearTextStyle` 里显式指定 `fontFamily`，库不会再覆盖。
+
 翻月按钮就是标题右端那两颗 `IconButton`：位置 / 图标 / 尺寸 / 样式全部在
 `CalendarStyle` 的 `navButtonStyle`、`navButtonSize`、`navIconSize`、
 `previousIcon`、`nextIcon` 里，想加底色、换图标都改这里。

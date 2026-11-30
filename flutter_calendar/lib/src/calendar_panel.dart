@@ -16,6 +16,31 @@ const int _kColumns = 7;
 const int _kMinYear = 1900;
 const int _kMaxYear = 2100;
 
+/// 「2026年11月」这种中英混排，默认 Roboto + CJK 回退会让数字和汉字的字面
+/// 高低不一致。统一指定一款同时带拉丁和 CJK 字形的字体，基线才齐。
+const String _kMixedScriptFont = 'Microsoft YaHei';
+const List<String> _kMixedScriptFallback = <String>[
+  'PingFang SC',
+  'Noto Sans SC',
+];
+
+/// 面板投影：无 offset 的居中轻阴影，`elevation` 只当强度旋钮。
+/// 主题默认字体是 Roboto——它不含中文字形，算「没配字体」。只有应用真的指定了
+/// 别的字体（比如 `fontFamily: '微软雅黑'`）才继承，否则用混排字体。
+String? _appFontFamily(TextStyle themeBase) =>
+    themeBase.fontFamily == 'Roboto' ? null : themeBase.fontFamily;
+
+BoxShadow? _shadowOf(CalendarStyle style, ColorScheme scheme) {
+  if (style.elevation <= 0) return null;
+  final int alpha = math
+      .min(48, math.max(1, (26 * style.elevation / 8).round()))
+      .toInt();
+  return BoxShadow(
+    color: scheme.shadow.withValues(alpha: alpha / 255),
+    blurRadius: style.elevation * 1.5 + 4,
+  );
+}
+
 /// 单月日历面板：月份标题 + 星期表头 + 6 × 7 日期网格。
 ///
 /// 只展示 [month] 这一整个月；前后补格的邻月日期以浅灰显示（可以用
@@ -103,8 +128,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
 
   CalendarStyle get _style => widget.style;
 
-  CalendarLabels get _labels =>
-      widget.labels ?? CalendarLabels.of(context);
+  CalendarLabels get _labels => widget.labels ?? CalendarLabels.of(context);
 
   @override
   void didUpdateWidget(covariant CalendarPanel oldWidget) {
@@ -128,24 +152,36 @@ class _CalendarPanelState extends State<CalendarPanel> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
     final CalendarStyle style = _style;
-    return Material(
-      key: kCalendarPanelKey,
-      color: style.backgroundColor ?? theme.colorScheme.surface,
-      elevation: style.elevation,
-      shadowColor: Colors.black.withValues(alpha: 0.18),
-      borderRadius: BorderRadius.circular(style.radius),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: style.width,
-        child: Padding(
-          padding: style.padding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _buildHeader(theme),
-              if (_yearMode) _buildYears(theme) else _buildMonth(theme),
-            ],
+    final BoxShadow? shadow = _shadowOf(style, scheme);
+    return DecoratedBox(
+      // Material.elevation 的投影只会往下偏：底部一层灰、上面和背景融在一起。
+      // 改成一圈没有 offset 的居中轻投影，四边一样。
+      decoration: BoxDecoration(
+        color: style.backgroundColor ?? scheme.surface,
+        borderRadius: BorderRadius.circular(style.radius),
+        boxShadow: shadow == null ? null : <BoxShadow>[shadow],
+      ),
+      child: Material(
+        key: kCalendarPanelKey,
+        type: MaterialType.card,
+        color: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        borderRadius: BorderRadius.circular(style.radius),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: style.width,
+          child: Padding(
+            padding: style.padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _buildHeader(theme),
+                if (_yearMode) _buildYears(theme) else _buildMonth(theme),
+              ],
+            ),
           ),
         ),
       ),
@@ -160,10 +196,28 @@ class _CalendarPanelState extends State<CalendarPanel> {
     final CalendarLabels labels = _labels;
     final bool open = _yearMode;
     // 颜色由「有没有展开年份列表」决定，字号 / 字重留给样式覆盖。
-    final TextStyle titleStyle =
-        (style.headerTextStyle ??
-                const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))
-            .copyWith(color: open ? scheme.primary : scheme.onSurface);
+    // 关键：从主题文字样式派生，拿到应用设置的 fontFamily。裸 TextStyle 会把
+    // 主题字体丢掉，中文走主题的字体、数字走默认字体，就会出现高低不齐。
+    final TextStyle themeBase =
+        theme.textTheme.titleSmall?.copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ) ??
+        const TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+    final TextStyle custom = style.headerTextStyle ?? const TextStyle();
+    final TextStyle titleStyle = themeBase
+        .merge(custom)
+        .copyWith(
+          color: open ? scheme.primary : scheme.onSurface,
+          fontFamily:
+              custom.fontFamily ??
+              _appFontFamily(themeBase) ??
+              _kMixedScriptFont,
+          fontFamilyFallback:
+              custom.fontFamilyFallback ??
+              themeBase.fontFamilyFallback ??
+              _kMixedScriptFallback,
+        );
 
     return SizedBox(
       height: style.headerHeight,
@@ -270,8 +324,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
     final TextStyle weekdayBase =
         style.weekdayTextStyle ?? const TextStyle(fontSize: 11);
     final TextStyle weekdayStyle = weekdayBase.copyWith(
-      color:
-          weekdayBase.color ?? scheme.onSurface.withValues(alpha: 0.55),
+      color: weekdayBase.color ?? scheme.onSurface.withValues(alpha: 0.55),
     );
 
     return Column(
@@ -340,9 +393,8 @@ class _CalendarPanelState extends State<CalendarPanel> {
     } else {
       color = scheme.onSurface;
     }
-    final TextStyle dayStyle = (style.dayTextStyle ??
-            const TextStyle(fontSize: 13))
-        .copyWith(
+    final TextStyle dayStyle =
+        (style.dayTextStyle ?? const TextStyle(fontSize: 13)).copyWith(
           color: color,
           fontWeight: selected ? FontWeight.w600 : null,
         );
@@ -396,8 +448,22 @@ class _CalendarPanelState extends State<CalendarPanel> {
     final int startYear = widget.firstDate?.year ?? _kMinYear;
     final int endYear = widget.lastDate?.year ?? _kMaxYear;
     final int count = math.max(0, endYear - startYear + 1);
-    final TextStyle yearStyle = style.yearTextStyle ??
+    final TextStyle themeBase =
+        theme.textTheme.bodyMedium?.copyWith(fontSize: 13.5) ??
         const TextStyle(fontSize: 13.5);
+    final TextStyle custom = style.yearTextStyle ?? const TextStyle();
+    final TextStyle yearStyle = themeBase
+        .merge(custom)
+        .copyWith(
+          fontFamily:
+              custom.fontFamily ??
+              _appFontFamily(themeBase) ??
+              _kMixedScriptFont,
+          fontFamilyFallback:
+              custom.fontFamilyFallback ??
+              themeBase.fontFamilyFallback ??
+              _kMixedScriptFallback,
+        );
     return SizedBox(
       height: style.bodyHeight,
       child: GridView.builder(

@@ -41,7 +41,10 @@ class TimePickerStyle {
   /// 面板圆角。
   final double radius;
 
-  /// 投影高度（直接交给 `Material.elevation`）。
+  /// 阴影强弱；`0` 表示不要阴影，默认 8。
+  ///
+  /// 和 `flutter_calendar` 一样用无 offset 的居中轻投影，不是
+  /// `Material.elevation`（那个只在底部看得见）。
   final double elevation;
 
   /// 面板内边距。

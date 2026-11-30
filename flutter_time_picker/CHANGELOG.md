@@ -1,3 +1,19 @@
+## 0.2.3
+
+* 左侧两个时间数字框里的数字居中：背景与圆角全部交给外层
+  `AnimatedContainer`，`TextField` 用 `InputDecoration.collapsed`（自带
+  `isCollapsed: true` + `contentPadding: zero`），只占一行文字高度，靠 Container
+  的 `alignment` 居中——这样选中文字的高亮不会画到圆角框外面。默认
+  `timeTextStyle` 改用 `height: 1.2` + `leadingDistribution: even`，行距平摊
+  到上下，雅黑 / MiSans 这类 ascent 偏大的字体数字也不会上浮。
+* 测试 35 → 36（collapsed 零 padding、选区不溢出、上下留白相等）。
+
+## 0.2.2
+
+* 面板投影和 `flutter_calendar` 对齐：撤掉 `Material.elevation`，改成无 offset
+  的居中轻阴影，上/下/左/右一样可见；`elevation` 保留当强度旋钮，`0` 关掉。
+  测试 33 → 35（投影 offset / `elevation: 0`）。
+
 ## 0.2.1
 
 * README 加了**国际化**整节：`TimePickerLabels` 六个成员、locale 三件套怎么配、

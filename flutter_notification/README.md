@@ -13,9 +13,10 @@
 | 内容 | `title` / `message` / `content` |
 | 行为 | `id` / `actions` / `onTap` |
 | 样式 | `style`（`NotificationStyle`） |
+| 时长 | `duration`（只影响这一条） |
 
-宽度、圆角、配色、图标、字体、停靠位置、自动关闭时长全都收在 `NotificationStyle`
-里，不再散落在方法参数上。
+宽度、圆角、配色、图标、字体、停靠位置、默认关闭时长全都收在 `NotificationStyle`
+里，不再散落在方法参数上；只有**单条时长**可以直接用 `duration` 覆盖。
 
 ## 安装
 
@@ -85,11 +86,11 @@ NotificationCenter.warning(
 | `style` | 单颗覆盖 `ButtonStyle`（比如换色、加图标） |
 
 按钮本身是 Material 的 `TextButton` / `FilledButton`，但尺寸按卡片收小了：默认
-**32 高**、左右 14 / 上下 8 的内边距，胶囊用 `StadiumBorder` 固定成圆头。文字
-（13 / `w600`）上下各留 8，不会顶到胶囊边。要整体调大调小在样式里改：
+**32 高**、左右 16 / 上下 8 的内边距，胶囊用 `StadiumBorder` 固定成圆头。文字
+（13 / 正常字重）上下各留 8，不会顶到胶囊边。要整体调大调小在样式里改：
 
 ```dart
-NotificationStyle(actionMinHeight: 36, actionPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10));
+NotificationStyle(actionMinHeight: 36, actionPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12));
 ```
 
 **完全自定义**：给 `builder` 就不用默认的 `TextButton` / `FilledButton` 了，
@@ -125,8 +126,33 @@ handle.update(title: '导出完成', kind: NotificationKind.success);
 // 或者 handle.close();
 ```
 
-`loading` 不会自己消失；一旦 `kind` 改成别的类型，就按样式里的 `duration`
-开始倒计时，不会永远挂着。
+`loading` 不会自己消失；一旦 `kind` 改成别的类型，就按这条的 `duration`
+（没传就用全局样式）开始倒计时，不会永远挂着。
+
+## 单条持续时间
+
+不想为了改时长复制一整份样式，就直接用 `duration`——所有 `show` / `success` /
+`error` / `warning` / `info` / `loading` / `custom` 都支持：
+
+```dart
+NotificationCenter.success('已保存', duration: const Duration(seconds: 8));
+NotificationCenter.info('只看 2 秒', duration: const Duration(seconds: 2));
+```
+
+优先级是**单条 `duration` > 单条 `style.duration` > 全局样式 `duration`**。
+不传 `duration` 就是跟随后面两项。给 `loading` 传了也不倒计时，等它变成别的
+类型才开始。
+
+句柄的 `update` 也能改，并且会**从新的时长重新计时**：
+
+```dart
+final NotificationHandle handle = NotificationCenter.info('正在处理…');
+handle.update(duration: const Duration(seconds: 10));   // 重开 10 秒倒计时
+handle.update(clearDuration: true);                    // 清掉单条时长，回到全局
+```
+
+传 `duration: null` 在 `update` 里表示「沿用原来的时长」；要恢复跟随全局得用
+`clearDuration: true`（和 `NotificationStyle.copyWith` 的写法一致）。
 
 **同一个 `id` 再 `show` 一次等于 `update`**，适合进度：
 
@@ -153,6 +179,10 @@ NotificationCenter.custom(
 
 NotificationCenter.dismissAll();
 ```
+
+带 `content` 的通知（包括 `custom()`）默认 `kind: NotificationKind.plain`：
+不自动配语义图标，主色也保持中性，免得自定义版式左边又冒出一个 i 图标。
+想要图标就显式传 `kind: NotificationKind.info`（或 `success` / `warning` …）。
 
 ## 停靠位置
 
@@ -185,7 +215,7 @@ NotificationHost(
   style: NotificationStyle(
     width: 380,
     margin: const EdgeInsets.all(20),
-    spacing: 16,
+    spacing: 12,
     maxVisible: 3,                       // 超出时最早一条自动收起
     position: NotificationPosition.bottomRight,
     duration: const Duration(seconds: 6),
@@ -193,15 +223,16 @@ NotificationHost(
     dismissOnTap: false,                 // 点卡片是否关闭
     mouseCursor: SystemMouseCursors.click, // 可点部分的光标（卡片/关闭/按钮）
     radius: 8,                          // 卡片圆角
-    elevation: 4,                        // Material 投影高度，0 = 不要阴影
+    elevation: 4,                        // 阴影强弱（居中、偏轻），0 = 不要阴影
     iconSize: 18,
     icon: null,                          // 换图标；不传用语义类型自带的
     accentColor: null,                   // 换主色（图标、底圈、进度条）
     animationDuration: const Duration(milliseconds: 220),
     backgroundColor: null,               // 默认 ColorScheme.surfaceContainerHigh
+    padding: const EdgeInsets.fromLTRB(16, 12, 8, 12), // 正文与按钮四周的内边距
     actionMinHeight: 32,                 // 操作按钮胶囊的高度
-    actionPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    actionTextStyle: null,               // 默认 13 / w600，基于主题 labelLarge
+    actionPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    actionTextStyle: null,               // 默认 13 / 正常字重，基于主题 labelLarge
     titleStyle: null,
     messageStyle: null,
   ),
@@ -223,6 +254,8 @@ NotificationCenter.success(
 ```
 
 `margin` / `spacing` / `maxVisible` 是成组布局，单条传了也只在全局侧生效。
+所有 padding / spacing（含 `padding`、`actionPadding`、`margin`、`spacing` 和
+卡片内部的间隙）都取 **4 的倍数**，方便和应用的间距刻度对齐。
 
 配色跟主题走：`error` 用 `ColorScheme.error`，`loading` 用 `primary`；`success`
 （绿）/ `warning`（琥珀）/ `info`（蓝）是固定的语义色，`accentColor` 可覆盖。
@@ -246,6 +279,8 @@ NotificationCenter.info('上传中…', style: NotificationCenter.style.copyWith
 - **让位动画**：新通知从 0 高度长起来，已有卡片被平移推开；旧卡片不会重建，
   所以不会重播一遍进场动画。
 - **倒计时可暂停**：鼠标移进卡片停止计时，移出后从剩下的时间继续（进度条同步）。
+  悬停**不会**给整张卡片铺主题 `hoverColor`（`InkWell` 默认会这么干）；操作按钮
+  自己原有的 hover 不受影响。
 - **`update` 不重置计时**：改文案、刷进度都接着走原来的倒计时，只有换了
   `duration` / `kind` 才重新计时。
 - **超出条数**：同时最多 `maxVisible` 条，再来新的就把最早那条淡出收起。
@@ -254,13 +289,13 @@ NotificationCenter.info('上传中…', style: NotificationCenter.style.copyWith
 - **入场 / 退场**：滑入 + 淡入 + 高度展开，收起时其余卡片平滑补位；卡片自己
   包了 `RepaintBoundary`，倒计时进度条每帧重绘不会把整棵树（整个窗口）一起
   拖下水。
-- **阴影**：就是 `Material` 自己的 elevation，圆角、裁剪、投影全交给它；默认
-  `elevation: 4`，`elevation: 0` 变成纯色块。`surfaceTintColor` 关掉了，
-  elevation 不会把 `backgroundColor` 染成主题色。
+- **阴影**：不用 `Material.elevation`（它带向下偏移，底部重、上面几乎没有），
+  而是在卡片外面画一圈**没有 offset** 的居中阴影，颜色取 `ColorScheme.shadow`、
+  默认只有 8% 不透明度，上下左右一样轻。字段名仍是 `elevation`，当强度旋钮用：
+  默认 4 → 模糊半径 12；`elevation: 0` 变成纯色块；数字越大越明显，但永远居中。
 - **投影不会被裁**：进场 / 退场收缩高度时，裁剪盒比卡片四周各大
-  `elevation * 2 + 4`，所以卡片四周（含底部两个圆角）的阴影是完整的、
-  卡在不在下面都一样；`spacing` 默认 16 是为了不让上下两张的影子在缝里
-  接成一条灰带。
+  `blurRadius + 4`（默认 16），所以卡片四周（含底部两个圆角）的阴影是完整的；
+  投影很轻，`spacing` 默认收到 12 也不会在缝里接成灰带，想更松可以传 16。
 - **无障碍**：卡片带 `Semantics(liveRegion: true)`，读屏会播报。
 - **鼠标光标**：卡片、关闭按钮、操作按钮统一用 `mouseCursor`（默认小手）；
   卡片自己没接任何回调时不跳小手，`builder` 画出来的按钮外面也兜了一层

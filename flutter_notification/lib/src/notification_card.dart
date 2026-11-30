@@ -49,9 +49,11 @@ class _NotificationCardState extends State<NotificationCard>
   /// 这条实际生效的样式：自己的覆盖优先，否则跟全局。
   NotificationStyle get _style => widget.data.effectiveStyle(widget.style);
 
-  /// 自动关闭时长：`loading` 永远不自己消失，交给调用方收尾。
-  Duration? get _duration =>
-      widget.data.kind == NotificationKind.loading ? null : _style.duration;
+  /// 自动关闭时长：单条的 `duration` 优先，然后是样式；`loading` 永远不自己
+  /// 消失，交给调用方收尾。
+  Duration? get _duration => widget.data.kind == NotificationKind.loading
+      ? null
+      : widget.data.duration ?? _style.duration;
 
   @override
   void initState() {
@@ -104,7 +106,7 @@ class _NotificationCardState extends State<NotificationCard>
   static Duration? _durationOf(NotificationCard card) =>
       card.data.kind == NotificationKind.loading
       ? null
-      : card.data.effectiveStyle(card.style).duration;
+      : card.data.duration ?? card.data.effectiveStyle(card.style).duration;
 
   @override
   void dispose() {
@@ -170,11 +172,12 @@ class _NotificationCardState extends State<NotificationCard>
     // 有按钮时正文的下内边距收小一点，把按钮当成同一块内容的最后一行。
     final EdgeInsets bodyPadding = actions.isEmpty
         ? style.padding
-        : style.padding.copyWith(bottom: 6);
-    // 给投影留的余量：裁剪盒比卡片四周各大这么多，阴影才不会被切成直角。
-    final double shadowRoom = style.elevation <= 0
+        : style.padding.copyWith(bottom: 8);
+    // 卡片自己的居中投影，没有向下偏移；四边留同样的模糊余量给裁剪盒。
+    final BoxShadow? cardShadow = _shadowOf(style, scheme);
+    final double shadowRoom = cardShadow == null
         ? 0
-        : style.elevation * 2 + 4;
+        : cardShadow.blurRadius.ceil() + 4;
 
     return AnimatedBuilder(
       animation: _curve,
@@ -195,46 +198,58 @@ class _NotificationCardState extends State<NotificationCard>
               child: Semantics(
                 liveRegion: true,
                 container: true,
-                child: Material(
-                  // 阴影、圆角、裁剪都交给 Material：投影跟着圆角走，也跟主题的
-                  // shadowColor 一致。`surfaceTintColor` 关掉，免得 elevation
-                  // 把 style 里指定的背景色染上一层主题色。
-                  type: MaterialType.card,
-                  color: background,
-                  surfaceTintColor: Colors.transparent,
-                  elevation: style.elevation,
-                  borderRadius: BorderRadius.circular(style.radius),
-                  clipBehavior: Clip.antiAlias,
-                  child: MouseRegion(
-                    onEnter: (_) => _setHovered(true),
-                    onExit: (_) => _setHovered(false),
-                    child: InkWell(
-                      onTap: _handleTap,
-                      // 卡片没接任何回调时别变小手：点了什么也不会发生。
-                      mouseCursor:
-                          data.onTap != null || style.dismissOnTap
-                          ? style.mouseCursor
-                          : MouseCursor.defer,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Padding(
-                            padding: bodyPadding,
-                            child: _buildBody(scheme, data, style, accent),
-                          ),
-                          if (actions.isNotEmpty)
+                child: DecoratedBox(
+                  // 投影自己画：Material 的 elevation 一律向下偏，底部重、上面
+                  // 几乎没有。这里给一圈没有 offset 的低透明度阴影，上下一样轻。
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(style.radius),
+                    boxShadow: cardShadow == null
+                        ? null
+                        : <BoxShadow>[cardShadow],
+                  ),
+                  child: Material(
+                    // Material 只负责圆角裁剪和 InkWell 的水波纹；底色和投影在
+                    // 外面的 DecoratedBox 上，elevation 必须为 0 免得又叠一层。
+                    type: MaterialType.card,
+                    color: Colors.transparent,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 0,
+                    borderRadius: BorderRadius.circular(style.radius),
+                    clipBehavior: Clip.antiAlias,
+                    child: MouseRegion(
+                      onEnter: (_) => _setHovered(true),
+                      onExit: (_) => _setHovered(false),
+                      child: InkWell(
+                        onTap: _handleTap,
+                        // 铺满整张卡片的 InkWell 默认会拿 Theme.hoverColor，鼠标
+                        // 一进去整张卡片就变色；卡片不是按钮，悬停不该有整块底色。
+                        hoverColor: Colors.transparent,
+                        // 卡片没接任何回调时别变小手：点了什么也不会发生。
+                        mouseCursor: data.onTap != null || style.dismissOnTap
+                            ? style.mouseCursor
+                            : MouseCursor.defer,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
                             Padding(
-                              padding: EdgeInsets.only(
-                                // 右下角的按钮自己就是边界，左右用同一个缩进，
-                                // 免得胶囊贴着圆角那一段弧线。
-                                left: style.padding.left,
-                                right: style.padding.left,
-                                bottom: math.max(0, style.padding.bottom - 4),
-                              ),
-                              child: _buildActions(actions, data, style),
+                              padding: bodyPadding,
+                              child: _buildBody(scheme, data, style, accent),
                             ),
-                          ?bar,
-                        ],
+                            if (actions.isNotEmpty)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  // 右下角的按钮自己就是边界，左右用同一个缩进，
+                                  // 免得胶囊贴着圆角那一段弧线。
+                                  left: style.padding.left,
+                                  right: style.padding.left,
+                                  bottom: math.max(0, style.padding.bottom - 4),
+                                ),
+                                child: _buildActions(actions, data, style),
+                              ),
+                            ?bar,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -276,12 +291,12 @@ class _NotificationCardState extends State<NotificationCard>
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (leading != null) ...<Widget>[leading, const SizedBox(width: 10)],
+        if (leading != null) ...<Widget>[leading, const SizedBox(width: 12)],
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 3,
+            spacing: 4,
             children: <Widget>[
               if (data.title case final String title)
                 Text(
@@ -312,20 +327,22 @@ class _NotificationCardState extends State<NotificationCard>
             ],
           ),
         ),
-        const SizedBox(width: 2),
+        const SizedBox(width: 4),
         IconButton(
           onPressed: () => NotificationCenter.dismiss(data.id),
           icon: const Icon(Icons.close_rounded, size: 16),
           color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-          tooltip: '关闭',
-          style: IconButton.styleFrom(
-            minimumSize: const Size(26, 26),
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
-          ).copyWith(
-            mouseCursor: WidgetStatePropertyAll<MouseCursor>(style.mouseCursor),
-          ),
+          style:
+              IconButton.styleFrom(
+                minimumSize: const Size(26, 26),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ).copyWith(
+                mouseCursor: WidgetStatePropertyAll<MouseCursor>(
+                  style.mouseCursor,
+                ),
+              ),
         ),
       ],
     );
@@ -348,7 +365,7 @@ class _NotificationCardState extends State<NotificationCard>
       child: Wrap(
         alignment: WrapAlignment.end,
         spacing: 8,
-        runSpacing: 6,
+        runSpacing: 8,
         children: <Widget>[
           for (final NotificationAction action in actions)
             if (action.builder case final NotificationActionBuilder builder)
@@ -528,6 +545,22 @@ class _NotificationCardState extends State<NotificationCard>
       NotificationPosition.bottomCenter => const Offset(0, 0.35),
     };
   }
+}
+
+/// 卡片的投影：上下左右对称，不带向下偏移，整体比 Material elevation 轻。
+///
+/// 保留 `elevation` 这个字段当强度旋钮（老调用方不用改）：`0` 完全关掉，
+/// 默认 4 是 8% 不透明度 + 12 的模糊半径。数值越大越明显，但永远居中，
+/// 不会在卡片底下压出一道重边。颜色跟主题的 `ColorScheme.shadow` 走。
+BoxShadow? _shadowOf(NotificationStyle style, ColorScheme scheme) {
+  if (style.elevation <= 0) return null;
+  final int alpha = math
+      .min(60, math.max(1, (20 * style.elevation / 4).round()))
+      .toInt();
+  return BoxShadow(
+    color: scheme.shadow.withValues(alpha: alpha / 255),
+    blurRadius: style.elevation * 2 + 4,
+  );
 }
 
 /// 裁剪盒比组件四处各大 [room]：卡片自己的投影画在边界之外，按原尺寸裁会

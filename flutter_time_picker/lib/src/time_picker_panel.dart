@@ -8,6 +8,16 @@ import 'time_picker_types.dart';
 /// 面板本体的 key（弹窗和独立嵌入都能用）。
 const Key kTimePickerPanelKey = ValueKey<String>('time-picker-panel');
 
+/// 面板投影：无 offset 的居中轻阴影，`elevation` 只当强度旋钮。
+BoxShadow? _panelShadowOf(TimePickerStyle style, ColorScheme scheme) {
+  if (style.elevation <= 0) return null;
+  final int alpha = (26 * style.elevation / 8).round().clamp(1, 48).toInt();
+  return BoxShadow(
+    color: scheme.shadow.withValues(alpha: alpha / 255),
+    blurRadius: style.elevation * 1.5 + 4,
+  );
+}
+
 /// 小时输入框的 key。
 const Key kTimePickerHourFieldKey = ValueKey<String>('time-picker-hour');
 
@@ -90,8 +100,7 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
 
   TimePickerStyle get _style => widget.style;
 
-  TimePickerLabels get _labels =>
-      widget.labels ?? TimePickerLabels.of(context);
+  TimePickerLabels get _labels => widget.labels ?? TimePickerLabels.of(context);
 
   TimeOfDay get _value => TimeOfDay(hour: _hour, minute: _minute);
 
@@ -170,9 +179,7 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
           ? _hourFocus
           : _minuteFocus;
       if (!node.hasFocus) return;
-      _selectAll(
-        mode == TimeDialMode.hour ? _hourCtrl : _minuteCtrl,
-      );
+      _selectAll(mode == TimeDialMode.hour ? _hourCtrl : _minuteCtrl);
     });
   }
 
@@ -256,50 +263,57 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final TimePickerStyle style = _style;
-    final bool showActions =
-        widget.onSubmit != null || widget.onCancel != null;
+    final bool showActions = widget.onSubmit != null || widget.onCancel != null;
 
-    return Material(
-      key: kTimePickerPanelKey,
-      color: style.backgroundColor ?? scheme.surface,
-      elevation: style.elevation,
-      // M3 会按 elevation 把主色叠到表面上，面板会发紫；弹层要干净的白（或
-      // 用户给的 backgroundColor），所以把 surface tint 关掉，只留投影。
-      surfaceTintColor: Colors.transparent,
-      shadowColor: Colors.black.withValues(alpha: 0.18),
-      borderRadius: BorderRadius.circular(style.radius),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: style.width,
-        child: Padding(
-          padding: style.padding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  Expanded(child: _buildTimeColumn(theme)),
-                  const SizedBox(width: 8),
-                  TimeDial(
-                    hour: _hour,
-                    minute: _minute,
-                    mode: _mode,
-                    style: style,
-                    onHourChanged: _onDialHour,
-                    onMinuteChanged: _onDialMinute,
-                    // 跨圈拖动时指针换了圈，左边高亮的那段也要跟着走。
-                    onModeChanged: (TimeDialMode mode) {
-                      if (_mode != mode) setState(() => _mode = mode);
-                    },
-                  ),
+    final BoxShadow? shadow = _panelShadowOf(style, scheme);
+    return DecoratedBox(
+      // 和 flutter_calendar 一样：Material.elevation 只往下偏，改成无 offset
+      // 的居中轻投影，四边一样可见。
+      decoration: BoxDecoration(
+        color: style.backgroundColor ?? scheme.surface,
+        borderRadius: BorderRadius.circular(style.radius),
+        boxShadow: shadow == null ? null : <BoxShadow>[shadow],
+      ),
+      child: Material(
+        key: kTimePickerPanelKey,
+        type: MaterialType.card,
+        color: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        borderRadius: BorderRadius.circular(style.radius),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: style.width,
+          child: Padding(
+            padding: style.padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Expanded(child: _buildTimeColumn(theme)),
+                    const SizedBox(width: 8),
+                    TimeDial(
+                      hour: _hour,
+                      minute: _minute,
+                      mode: _mode,
+                      style: style,
+                      onHourChanged: _onDialHour,
+                      onMinuteChanged: _onDialMinute,
+                      // 跨圈拖动时指针换了圈，左边高亮的那段也要跟着走。
+                      onModeChanged: (TimeDialMode mode) {
+                        if (_mode != mode) setState(() => _mode = mode);
+                      },
+                    ),
+                  ],
+                ),
+                if (showActions) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _buildActions(theme),
                 ],
-              ),
-              if (showActions) ...<Widget>[
-                const SizedBox(height: 8),
-                _buildActions(theme),
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -314,10 +328,15 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
     final TimePickerLabels labels = _labels;
     final TextStyle base =
         style.timeTextStyle ??
+        // 数字要在框里真居中，得让行盒上下留白相等：even 平分行距，
+        // height 1.2 把行盒撑到略高于字形（雅黑、MiSans 这类 ascent 偏大的
+        // 字体在 height 1.1 下数字会明显上浮）。TextField 走 collapsed，
+        // 自身只占一行文字的高度，选中高亮也就不会溢出外层圆角框。
         const TextStyle(
           fontSize: 28,
           fontWeight: FontWeight.w500,
-          height: 1.1,
+          height: 1.2,
+          leadingDistribution: TextLeadingDistribution.even,
           fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
         );
     final TextStyle timeStyle = base.copyWith(color: scheme.onSurface);
@@ -399,6 +418,10 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
           ),
           // 不再写「时 / 分」小字（谁都知道那是几点几分），语义上仍留个标签，
           // 读屏软件还会念「时 09」。
+          // 背景和圆角都由上面的 AnimatedContainer 画，TextField 用 collapsed
+          // + 零 padding，只保留一行文字那么高：一来文字靠 Container 的
+          // alignment 居中，二来选中文字的高亮不会画到框外面去。
+          // （别用 SizedBox.expand 撑满：那样选区会带着整段框高溢出圆角。）
           child: Semantics(
             label: semanticLabel,
             child: TextField(
@@ -406,7 +429,6 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
               controller: controller,
               focusNode: focusNode,
               textAlign: TextAlign.center,
-              textAlignVertical: TextAlignVertical.center,
               style: textStyle,
               cursorColor: style.textCursorColor ?? scheme.primary,
               cursorWidth: 1.6,
@@ -415,6 +437,8 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(2),
               ],
+              // collapsed 构造自带 isCollapsed: true + contentPadding: zero，
+              // 既没有输入框边框/底色，也不留内边距，选区只贴着那一行文字。
               decoration: const InputDecoration.collapsed(hintText: ''),
               onTap: () => _onFieldTap(mode),
               onChanged: hour ? _onHourTyped : _onMinuteTyped,
@@ -432,12 +456,8 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
     final TimePickerStyle style = _style;
     final TimePickerLabels labels = _labels;
     // 从主题派生，别用裸样式（会丢字体）。
-    final TextStyle base =
-        (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
-          fontSize: 11.5,
-          height: 1.2,
-          letterSpacing: 0,
-        );
+    final TextStyle base = (theme.textTheme.bodySmall ?? const TextStyle())
+        .copyWith(fontSize: 11.5, height: 1.2, letterSpacing: 0);
     final TextStyle textStyle = style.meridiemTextStyle == null
         ? base
         : base.merge(style.meridiemTextStyle);
@@ -517,8 +537,8 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
     final TimePickerStyle style = _style;
     final TimePickerLabels labels = _labels;
     // 同样从主题派生：ButtonStyle.textStyle 是整条替换，裸样式会丢掉字体。
-    final TextStyle base =
-        (theme.textTheme.labelLarge ?? const TextStyle()).copyWith(
+    final TextStyle base = (theme.textTheme.labelLarge ?? const TextStyle())
+        .copyWith(
           fontSize: 13,
           fontWeight: FontWeight.normal,
           height: 1.2,
@@ -538,35 +558,37 @@ class _TimePickerPanelState extends State<TimePickerPanel> {
         if (widget.onCancel != null)
           TextButton(
             onPressed: widget.onCancel,
-            style: TextButton.styleFrom(
-              padding: padding,
-              minimumSize: const Size(0, 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              textStyle: actionStyle,
-            ).copyWith(
-              mouseCursor: WidgetStatePropertyAll<MouseCursor>(
-                style.mouseCursor,
-              ),
-            ),
+            style:
+                TextButton.styleFrom(
+                  padding: padding,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: actionStyle,
+                ).copyWith(
+                  mouseCursor: WidgetStatePropertyAll<MouseCursor>(
+                    style.mouseCursor,
+                  ),
+                ),
             child: Text(labels.cancel),
           ),
         if (widget.onSubmit != null) ...<Widget>[
           const SizedBox(width: 4),
           FilledButton(
             onPressed: () => widget.onSubmit?.call(_value),
-            style: FilledButton.styleFrom(
-              padding: padding,
-              minimumSize: const Size(0, 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              shape: const StadiumBorder(),
-              textStyle: actionStyle,
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-            ).copyWith(
-              mouseCursor: WidgetStatePropertyAll<MouseCursor>(
-                style.mouseCursor,
-              ),
-            ),
+            style:
+                FilledButton.styleFrom(
+                  padding: padding,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: const StadiumBorder(),
+                  textStyle: actionStyle,
+                  backgroundColor: scheme.primary,
+                  foregroundColor: scheme.onPrimary,
+                ).copyWith(
+                  mouseCursor: WidgetStatePropertyAll<MouseCursor>(
+                    style.mouseCursor,
+                  ),
+                ),
             child: Text(labels.confirm),
           ),
         ],

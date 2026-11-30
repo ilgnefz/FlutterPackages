@@ -1,6 +1,6 @@
 name: flutter_notification
 description: "Global in-app notifications for Flutter: a static NotificationCenter, a NotificationHost for MaterialApp.builder, six corner positions, auto-dismiss with hover pause and updatable handles."
-version: 0.4.1
+version: 0.5.0
 homepage:
 
 environment:

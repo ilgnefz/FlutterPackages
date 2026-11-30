@@ -93,6 +93,8 @@ TimePickerPanel(
     dialHandColor: null,   // 默认主题主色
     dialLabelStyle: TextStyle(fontSize: 11.5),      // 外圈（分）数字
     dialInnerLabelStyle: TextStyle(fontSize: 10),   // 内圈（时）数字
+    // 默认带 height: 1.2 + leadingDistribution: even，数字在框里真居中；
+    // 自己传样式时建议保留这两项（改成 height: 1.1 数字会偏上）
     timeTextStyle: TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
     fieldWidth: 40,        // 单个数字框宽
     fieldHeight: 42,
@@ -102,6 +104,9 @@ TimePickerPanel(
   ),
 )
 ```
+
+面板阴影和 `flutter_calendar` 一样是**无 offset 的居中轻投影**，四边都看得见，
+不会只在底部留一条灰边；`elevation: 0` 可关掉，默认 8 只调浓淡。
 
 文案在 `TimePickerLabels` 里，怎么换语言见下一节 [国际化](#国际化)。
 

@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide showTimePicker;
 
 Widget _wrap(Widget child) {
-  return MaterialApp(home: Scaffold(body: Center(child: child)));
+  return MaterialApp(
+    home: Scaffold(body: Center(child: child)),
+  );
 }
 
 Future<void> _setSurface(WidgetTester tester, Size size) async {
@@ -96,6 +98,108 @@ void main() {
       // 没传 onSubmit / onCancel 就不显示底部按钮（可以当普通面板嵌进布局）。
       expect(find.text('确定'), findsNothing);
       expect(find.byType(TextField), findsNWidgets(2));
+    });
+
+    testWidgets('时间数字框用 collapsed + 零 padding，选区不溢出', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const TimePickerPanel(
+            initialTime: TimeOfDay(hour: 9, minute: 30),
+            labels: TimePickerLabels.zh,
+          ),
+        ),
+      );
+
+      for (final Key key in <Key>[
+        kTimePickerHourFieldKey,
+        kTimePickerMinuteFieldKey,
+      ]) {
+        final TextField field = tester.widget<TextField>(find.byKey(key));
+        expect(field.textAlign, TextAlign.center);
+        // collapsed 构造自带 isCollapsed + contentPadding.zero：没有边框、
+        // 没有底色、没有内边距，选中高亮只贴着文字那一行，不会冒到框外。
+        expect(field.decoration!.isCollapsed, isTrue);
+        expect(field.decoration!.contentPadding, EdgeInsets.zero);
+        expect(field.decoration!.border, InputBorder.none);
+        expect(field.style!.height, 1.2, reason: '行盒略高于字形，数字居中且不溢出');
+        expect(
+          field.style!.leadingDistribution,
+          TextLeadingDistribution.even,
+          reason: '行距平摊到上下，字形才落在框中心',
+        );
+        // 背景和圆角由外层 AnimatedContainer 画；TextField 只占中间的
+        // 一行高度，上下都留在框内。
+        final Rect fieldRect = tester.getRect(find.byKey(key));
+        final Rect boxRect = tester.getRect(
+          find
+              .ancestor(
+                of: find.byKey(key),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        expect(fieldRect.top, greaterThan(boxRect.top));
+        expect(fieldRect.bottom, lessThan(boxRect.bottom));
+        // 上下留白相等 = 垂直居中。
+        expect(
+          fieldRect.top - boxRect.top,
+          closeTo(boxRect.bottom - fieldRect.bottom, 0.5),
+        );
+      }
+    });
+
+    testWidgets('面板投影居中，不再只有底部一条', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const TimePickerPanel(
+            initialTime: TimeOfDay(hour: 9, minute: 30),
+            labels: TimePickerLabels.zh,
+          ),
+        ),
+      );
+
+      final DecoratedBox decorated = tester.widget(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+      );
+      final BoxDecoration decoration = decorated.decoration as BoxDecoration;
+      final BoxShadow shadow = decoration.boxShadow!.single;
+      expect(shadow.offset, Offset.zero, reason: '上下阴影必须一样');
+      expect(shadow.blurRadius, 16);
+      expect((shadow.color.a * 255).round(), lessThanOrEqualTo(30));
+
+      final Material material = tester.widget<Material>(
+        find.byKey(kTimePickerPanelKey),
+      );
+      expect(material.elevation, 0, reason: '不能和自绘投影叠两层');
+      expect(material.color, Colors.transparent);
+      expect(material.borderRadius, BorderRadius.circular(12));
+    });
+
+    testWidgets('elevation 为 0 时完全没有投影', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const TimePickerPanel(
+            initialTime: TimeOfDay(hour: 9, minute: 30),
+            labels: TimePickerLabels.zh,
+            style: TimePickerStyle(elevation: 0),
+          ),
+        ),
+      );
+
+      expect(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('小时直接敲数字，分钟不动', (tester) async {
@@ -394,9 +498,8 @@ void main() {
       );
 
       // 滑块是上下午容器里唯一的 AnimatedPositioned。
-      AnimatedPositioned slider() => tester.widget<AnimatedPositioned>(
-            find.byType(AnimatedPositioned),
-          );
+      AnimatedPositioned slider() =>
+          tester.widget<AnimatedPositioned>(find.byType(AnimatedPositioned));
       expect(slider().left, 2); // 上午：贴左边
 
       await tester.tap(find.text('下午'));
@@ -458,7 +561,9 @@ void main() {
       expect(submitted, const TimeOfDay(hour: 6, minute: 30));
     });
 
-    testWidgets('配了 locale + supportedLocales + delegates 就用中文', (tester) async {
+    testWidgets('配了 locale + supportedLocales + delegates 就用中文', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('zh'),
@@ -530,7 +635,10 @@ void main() {
 
     test('resolve 只认 en，其它都是中文', () {
       expect(TimePickerLabels.resolve(const Locale('en')), TimePickerLabels.en);
-      expect(TimePickerLabels.resolve(const Locale('en', 'US')), TimePickerLabels.en);
+      expect(
+        TimePickerLabels.resolve(const Locale('en', 'US')),
+        TimePickerLabels.en,
+      );
       expect(TimePickerLabels.resolve(const Locale('zh')), TimePickerLabels.zh);
       expect(TimePickerLabels.resolve(const Locale('ja')), TimePickerLabels.zh);
       expect(TimePickerLabels.resolve(null), TimePickerLabels.zh);
@@ -549,8 +657,9 @@ void main() {
             ),
           ),
         );
-        final ButtonStyle cancelStyle =
-            tester.widget<TextButton>(find.byType(TextButton)).style!;
+        final ButtonStyle cancelStyle = tester
+            .widget<TextButton>(find.byType(TextButton))
+            .style!;
         final TextStyle? text = cancelStyle.textStyle?.resolve(<WidgetState>{});
         expect(text?.fontWeight, expected);
       }
@@ -858,7 +967,6 @@ void main() {
     });
   });
 }
-
 
 /// README「加第三门语言」里那段示例的测试版。
 class _JapaneseTimeLabels extends TimePickerLabels {

@@ -1,6 +1,6 @@
 name: flutter_calendar
 description: "Single-month date picker for Flutter — date field, calendar panel, year picker and a showDatePicker() with top/bottom/left/right placement."
-version: 0.2.2
+version: 0.2.3
 homepage:
 
 environment:

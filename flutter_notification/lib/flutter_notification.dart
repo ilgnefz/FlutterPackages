@@ -51,6 +51,7 @@
 /// * `handle.update(...)` 就地改内容（loading → success 是最常见的用法），
 ///   倒计时接着走，不会因为改文案被重置；
 /// * `id` 相同会就地更新而不是再弹一条，适合进度类通知；
+/// * 单条可以直接传 `duration` 覆盖全局时长，不用复制整份样式；
 /// * 支持自定义内容 [NotificationData.content]、点击回调；
 /// * 卡片右下角可以放 0..n 个按钮 [NotificationAction]（`actions: [...]`），
 ///   `isPrimary` 区分主次、`style` 改样式、`builder` 完全自定义外观；窄了自动

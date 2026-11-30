@@ -55,8 +55,10 @@ enum NotificationPosition {
 }
 
 /// 自定义操作按钮的外观：拿到包好点击逻辑的 [onPressed]，返回任意 widget。
-typedef NotificationActionBuilder =
-    Widget Function(BuildContext context, VoidCallback onPressed);
+typedef NotificationActionBuilder = Widget Function(
+  BuildContext context,
+  VoidCallback onPressed,
+);
 
 /// 卡片底部右侧的一个操作按钮，比如「撤销」「查看」。
 ///
@@ -129,10 +131,10 @@ class NotificationStyle {
   const NotificationStyle({
     this.width = 360,
     this.margin = const EdgeInsets.all(16),
-    this.spacing = 16,
+    this.spacing = 12,
     this.maxVisible = 4,
     this.radius = 8,
-    this.padding = const EdgeInsets.fromLTRB(14, 12, 6, 12),
+    this.padding = const EdgeInsets.fromLTRB(16, 12, 8, 12),
     this.position = NotificationPosition.topRight,
     this.duration = const Duration(seconds: 4),
     this.showProgress = true,
@@ -146,7 +148,7 @@ class NotificationStyle {
     this.backgroundColor,
     this.actionMinHeight = 32,
     this.actionPadding = const EdgeInsets.symmetric(
-      horizontal: 14,
+      horizontal: 16,
       vertical: 8,
     ),
     this.actionTextStyle,
@@ -162,8 +164,7 @@ class NotificationStyle {
 
   /// 同一边堆叠时卡片之间的间距。
   ///
-  /// 默认 16：卡片自己带投影（`elevation`），间距太小时上下两张的影子会在
-  /// 缝里接上，看着像一条灰带。
+  /// 默认 12：阴影现在是居中的轻投影，不会再在缝里接成一条灰带。想更松就传 16。
   final double spacing;
 
   /// 同一时间最多显示几条；超出时**最早**那条自动收起。
@@ -209,10 +210,12 @@ class NotificationStyle {
   /// 进出场动画时长。
   final Duration animationDuration;
 
-  /// 卡片投影高度，直接交给 `Material.elevation`；`0` 表示不要阴影（纯色块）。
+  /// 卡片阴影的强弱；`0` 表示不要阴影（纯色块），默认 4。
   ///
-  /// 默认 4 而不是 Material 的 1 / 8：卡片之间只隔 [spacing]，再高投影就会把
-  /// 缝填成一条灰带，看着像卡片底部多了一道边。
+  /// 不是 `Material.elevation`：那个投影带向下偏移，底部重、上面几乎没有。
+  /// 这里画的是一圈没有 offset 的居中阴影（`ColorScheme.shadow` + 低透明度），
+  /// 上下左右一样轻，数值越大只是模糊半径和浓度越大。字段沿用老名字，是为了
+  /// 已有调用方不用改。
   final double elevation;
 
   /// 卡片底色；不传用 `ColorScheme.surfaceContainerHigh`（深浅色都适配）。
@@ -302,6 +305,7 @@ class NotificationData {
     this.actions = const <NotificationAction>[],
     this.onTap,
     this.style,
+    this.duration,
     this.closing = false,
     this.revision = 0,
   });
@@ -325,6 +329,12 @@ class NotificationData {
   /// 这条自己的样式；`null` 表示跟全局走。
   final NotificationStyle? style;
 
+  /// 这条单独的自动关闭时长；`null` 表示用 [style] / 全局的 `duration`。
+  ///
+  /// 比 `style: style.copyWith(duration: ...)` 轻：只改时长，不动其它样式。
+  /// `loading` 类型即使传了也不倒计时，要等 `handle.update()` / `close()`。
+  final Duration? duration;
+
   /// 已经开始退场动画。
   final bool closing;
 
@@ -334,7 +344,11 @@ class NotificationData {
   /// 这条实际生效的样式：自己带了就用自己，否则用全局。
   NotificationStyle effectiveStyle(NotificationStyle global) => style ?? global;
 
-  NotificationData copyWith({bool? closing, int? revision}) {
+  NotificationData copyWith({
+    Duration? duration,
+    bool? closing,
+    int? revision,
+  }) {
     return NotificationData(
       id: id,
       title: title,
@@ -344,6 +358,7 @@ class NotificationData {
       actions: actions,
       onTap: onTap,
       style: style,
+      duration: duration ?? this.duration,
       closing: closing ?? this.closing,
       revision: revision ?? this.revision,
     );

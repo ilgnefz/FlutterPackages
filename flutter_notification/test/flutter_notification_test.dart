@@ -240,6 +240,28 @@ void main() {
       expect(find.text('悬停我'), findsNothing);
     });
 
+    testWidgets('卡片悬停不铺满主题 hoverColor', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      NotificationCenter.info('别变色');
+      await _settleIn(tester);
+
+      // 整张卡片的点击层是 InkWell，默认会取 Theme.hoverColor：鼠标一进去
+      // 整张卡片就变灰。这里必须显式关掉，按钮自己的 hover 不受影响。
+      final Finder inkFinder = find.ancestor(
+        of: find.text('别变色'),
+        matching: find.byType(InkWell),
+      );
+      final InkWell ink = tester.widget<InkWell>(inkFinder);
+      expect(ink.hoverColor, Colors.transparent);
+
+      final MouseRegion region = tester.widget<MouseRegion>(
+        find.ancestor(of: inkFinder, matching: find.byType(MouseRegion)).first,
+      );
+      expect(region.onEnter, isNotNull, reason: '悬停仍要暂停倒计时');
+    });
+
     testWidgets('showProgress: false 不画进度条', (WidgetTester tester) async {
       _prepare(tester);
       await tester.pumpWidget(_app());
@@ -319,7 +341,7 @@ void main() {
       // 两颗按钮同排、都贴着卡片右侧（和正文同一条缩进），顺序从左到右。
       expect(cancel.center.dy, closeTo(confirm.center.dy, 1));
       expect(cancel.left, lessThan(confirm.left));
-      expect(card.right - confirm.right, closeTo(14, 1.5));
+      expect(card.right - confirm.right, closeTo(16, 1.5));
       // 胶囊够高，文字上下各有留白，不会顶到胶囊边上。
       expect(confirm.height, closeTo(32, 0.5));
       final Rect label = tester.getRect(find.text('删除'));
@@ -377,9 +399,7 @@ void main() {
       expect(find.byType(TextButton), findsNothing);
     });
 
-    testWidgets('builder 换掉默认按钮，点击仍走同一套关闭逻辑', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('builder 换掉默认按钮，点击仍走同一套关闭逻辑', (WidgetTester tester) async {
       _prepare(tester);
       await tester.pumpWidget(_app());
 
@@ -413,18 +433,15 @@ void main() {
       expect(find.text('同步失败'), findsNothing);
     });
 
-    testWidgets('mouseCursor 管到卡片、关闭按钮和操作按钮', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('mouseCursor 管到卡片、关闭按钮和操作按钮', (WidgetTester tester) async {
       _prepare(tester);
       await tester.pumpWidget(_app());
 
       NotificationCenter.info(
         '删除记录',
-        style: _overrides(duration: const Duration(seconds: 30)).copyWith(
-          dismissOnTap: true,
-          mouseCursor: SystemMouseCursors.precise,
-        ),
+        style: _overrides(
+          duration: const Duration(seconds: 30),
+        ).copyWith(dismissOnTap: true, mouseCursor: SystemMouseCursors.precise),
         actions: <NotificationAction>[
           NotificationAction(label: '撤销', onPressed: () {}),
         ],
@@ -433,10 +450,7 @@ void main() {
 
       final InkWell card = tester.widget<InkWell>(
         find
-            .ancestor(
-              of: find.text('删除记录'),
-              matching: find.byType(InkWell),
-            )
+            .ancestor(of: find.text('删除记录'), matching: find.byType(InkWell))
             .first,
       );
       expect(card.mouseCursor, SystemMouseCursors.precise, reason: '整张卡片');
@@ -538,6 +552,11 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('卡片里的 Tooltip'), findsOneWidget);
+      expect(
+        find.byIcon(Icons.info_outline_rounded),
+        findsNothing,
+        reason: '带 content 的通知默认不带语义图标',
+      );
     });
 
     testWidgets('custom() 只放自定义内容', (WidgetTester tester) async {
@@ -558,6 +577,25 @@ void main() {
 
       expect(find.text('新消息：晚上吃什么？'), findsOneWidget);
       expect(find.byType(NotificationCard), findsOneWidget);
+      expect(
+        find.byIcon(Icons.info_outline_rounded),
+        findsNothing,
+        reason: 'custom() 不该带默认的 i 图标',
+      );
+    });
+
+    testWidgets('自定义内容显式传 kind 仍保留语义图标', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      NotificationCenter.custom(
+        const Text('同步完成'),
+        kind: NotificationKind.success,
+        style: _overrides(duration: const Duration(seconds: 30)),
+      );
+      await _settleIn(tester);
+
+      expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
     });
   });
 
@@ -612,6 +650,34 @@ void main() {
       final Rect bottomLeft = rectOf('左下');
       expect(bottomLeft.left, closeTo(16, 0.5));
       expect(bottomLeft.bottom, closeTo(_screen.height - 16, 0.5));
+    });
+
+    testWidgets('默认两张卡片之间只隔 12', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      final NotificationStyle long = _overrides(
+        duration: const Duration(seconds: 30),
+      );
+      NotificationCenter.info('上面', style: long);
+      await _settleIn(tester);
+      NotificationCenter.info('下面', style: long);
+      await _settleIn(tester);
+
+      // NotificationCard 的 rect 把底部 spacing 也算进去了，量卡片本体（Material）
+      // 到 rect 底边的距离才是两张可见卡面之间的缝。
+      final Rect surface = tester.getRect(
+        find
+            .descendant(
+              of: find.ancestor(
+                of: find.text('下面'),
+                matching: find.byType(NotificationCard),
+              ),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(_cardOf(tester, '下面').bottom - surface.bottom, closeTo(12, 0.5));
     });
 
     testWidgets('上方新通知贴近上边缘，下方贴近下边缘', (WidgetTester tester) async {
@@ -690,6 +756,19 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1200));
       await _settleOut(tester);
       expect(find.text('定制'), findsNothing);
+    });
+
+    testWidgets('关闭按钮不带悬停提示', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      NotificationCenter.success(
+        '关闭按钮',
+        style: _overrides(duration: const Duration(seconds: 30)),
+      );
+      await _settleIn(tester);
+
+      expect(find.byTooltip('关闭'), findsNothing);
     });
 
     testWidgets('单条 style 覆盖全局，其它条不受影响', (WidgetTester tester) async {
@@ -787,7 +866,9 @@ void main() {
       expect(material.clipBehavior, Clip.antiAlias);
     });
 
-    testWidgets('卡片用 Material 自己的投影', (WidgetTester tester) async {
+    testWidgets('卡片用居中的轻投影，不再用 Material elevation', (
+      WidgetTester tester,
+    ) async {
       _prepare(tester);
       await tester.pumpWidget(_app());
 
@@ -797,6 +878,25 @@ void main() {
       );
       await _settleIn(tester);
 
+      final DecoratedBox decorated = tester.widget(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+      );
+      final BoxDecoration decoration = decorated.decoration as BoxDecoration;
+      final BoxShadow shadow = decoration.boxShadow!.single;
+      expect(shadow.offset, Offset.zero, reason: '上下阴影一样，不能向下偏');
+      expect(shadow.blurRadius, 12);
+      expect(
+        (shadow.color.a * 255).round(),
+        lessThanOrEqualTo(24),
+        reason: '阴影要轻',
+      );
+      expect(decoration.borderRadius, BorderRadius.circular(8));
+
       final Material material = tester.widget(
         find
             .descendant(
@@ -805,10 +905,32 @@ void main() {
             )
             .first,
       );
-      expect(material.elevation, 4);
+      expect(material.elevation, 0, reason: '不能和自绘阴影叠两层');
+      expect(material.color, Colors.transparent);
       expect(material.borderRadius, BorderRadius.circular(8));
       expect(material.clipBehavior, Clip.antiAlias);
       expect(material.surfaceTintColor, Colors.transparent, reason: '不染主题色');
+    });
+
+    testWidgets('elevation 为 0 时完全没有阴影', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      NotificationCenter.success(
+        '无投影',
+        style: _overrides(elevation: 0, duration: const Duration(seconds: 30)),
+      );
+      await _settleIn(tester);
+
+      expect(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('进场裁剪盒给投影留了余量', (WidgetTester tester) async {
@@ -830,12 +952,50 @@ void main() {
             .first,
       );
       final Rect rect = clip.clipper!.getClip(const Size(360, 80));
-      // 裁剪盒必须比卡片大一圈，否则 Material 的投影会被切成直角矩形。
+      // 裁剪盒必须比卡片大一圈，否则卡片自己的投影会被切成直角矩形。
       expect(rect.left, lessThan(0));
       expect(rect.top, lessThan(0));
       expect(rect.right, greaterThan(360));
       expect(rect.bottom, greaterThan(80));
     });
+  });
+
+  test('padding / spacing 默认值都是 4 的倍数', () {
+    const NotificationStyle style = NotificationStyle();
+    expect(style.padding, const EdgeInsets.fromLTRB(16, 12, 8, 12));
+    expect(
+      style.actionPadding,
+      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    );
+    expect(style.margin.left % 4, 0);
+    expect(style.margin.top % 4, 0);
+    expect(style.spacing, 12);
+    expect(style.spacing % 4, 0);
+    expect(style.actionMinHeight % 4, 0);
+  });
+
+  testWidgets('style.padding 真的作用到卡片正文', (WidgetTester tester) async {
+    _prepare(tester);
+    await tester.pumpWidget(
+      _app(style: const NotificationStyle(padding: EdgeInsets.all(24))),
+    );
+
+    NotificationCenter.info('内边距');
+    await _settleIn(tester);
+
+    final List<Padding> pads = tester
+        .widgetList<Padding>(
+          find.descendant(
+            of: find.byType(NotificationCard),
+            matching: find.byType(Padding),
+          ),
+        )
+        .toList();
+    expect(
+      pads.any((Padding p) => p.padding == const EdgeInsets.all(24)),
+      isTrue,
+      reason: '全局 padding 应该包在正文外面',
+    );
   });
 
   group('动画与倒计时', () {
@@ -881,6 +1041,53 @@ void main() {
       await _settleIn(tester);
       expect(_cardOf(tester, 'A').top, greaterThan(16 + beforeA));
       expect(_cardOf(tester, 'C').top, closeTo(16, 0.5));
+    });
+
+    testWidgets('单条 duration 覆盖全局时长', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      // 全局默认 4 秒，这条单独给 600ms。
+      NotificationCenter.info(
+        '短命',
+        duration: const Duration(milliseconds: 600),
+      );
+      await _settleIn(tester);
+      expect(find.text('短命'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await _settleOut(tester);
+      expect(find.text('短命'), findsNothing);
+    });
+
+    testWidgets('单条 duration 可以比全局更长', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      NotificationCenter.info('长命', duration: const Duration(seconds: 30));
+      await _settleIn(tester);
+      // 超过全局默认的 4 秒还应该在。
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text('长命'), findsOneWidget);
+    });
+
+    testWidgets('update 改单条 duration 会重新计时', (WidgetTester tester) async {
+      _prepare(tester);
+      await tester.pumpWidget(_app());
+
+      final NotificationHandle handle = NotificationCenter.info(
+        '改时长',
+        duration: const Duration(seconds: 30),
+      );
+      await _settleIn(tester);
+
+      handle.update(duration: const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.text('改时长'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await _settleOut(tester);
+      expect(find.text('改时长'), findsNothing);
     });
 
     testWidgets('update 不重置倒计时', (WidgetTester tester) async {

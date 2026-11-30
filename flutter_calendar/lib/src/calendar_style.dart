@@ -48,7 +48,10 @@ class CalendarStyle {
   /// 面板圆角。
   final double radius;
 
-  /// 投影高度（直接交给 `Material.elevation`）。
+  /// 阴影强弱；`0` 表示不要阴影，默认 8。
+  ///
+  /// 不是 `Material.elevation`（那个只会向下偏）：这里画一圈没有 offset 的
+  /// 居中轻阴影，上下左右一样。数值越大越明显，但永远不往下压。
   final double elevation;
 
   /// 面板内边距。
@@ -208,8 +211,15 @@ class CalendarLabels {
 
   /// 星期表头，固定 7 个，**从周一开始**；`weekStartsOnMonday: false` 时组件自己
   /// 把它转成周日开头。
-  List<String> get weekdays =>
-      const <String>['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  List<String> get weekdays => const <String>[
+    '周一',
+    '周二',
+    '周三',
+    '周四',
+    '周五',
+    '周六',
+    '周日',
+  ];
 
   /// 标题上的年月，例如 `2026年11月` / `Nov 2026`。
   String monthYear(int year, int month) => '$year年$month月';

@@ -21,10 +21,11 @@ class NotificationHandle {
   /// 关闭；已经关了就是空操作。
   void close() => NotificationCenter.dismiss(id);
 
-  /// 就地改内容。倒计时接着走，只有 `style.duration` 变了才重新计时。
+  /// 就地改内容。倒计时接着走，只有 `duration` / `style.duration` 变了才重新计时。
   ///
-  /// `loading` 变成 `success` 时如果不传 [style]，会自动套用全局
+  /// `loading` 变成 `success` 时如果不传 [style] / [duration]，会自动套用全局
   /// [NotificationStyle.duration]，不会停在「永远不关」的状态。
+  /// `clearDuration: true` 清掉单条时长，回到全局。
   void update({
     String? title,
     String? message,
@@ -32,6 +33,8 @@ class NotificationHandle {
     NotificationKind? kind,
     List<NotificationAction>? actions,
     VoidCallback? onTap,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     NotificationCenter.update(
@@ -42,6 +45,8 @@ class NotificationHandle {
       kind: kind,
       actions: actions,
       onTap: onTap,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -69,8 +74,8 @@ class NotificationHandle {
 /// ```
 ///
 /// 方法只收三类东西：**内容**（`title` / `message` / `content`）、**行为**
-/// （`actions` / `onTap`、`id`）、**样式**（`style`）。所有外观、时长、停靠位置都在
-/// [NotificationStyle] 里，不再散落在参数上。
+/// （`actions` / `onTap`、`id`）、**样式**（`style`）。外观、停靠位置、默认时长都在
+/// [NotificationStyle] 里；要单独改某一条的时长，直接用 `duration`，不必复制样式。
 ///
 /// 通知状态放在静态表里，宿主还没挂载时调用也不会丢，挂载后立刻显示。
 class NotificationCenter {
@@ -111,8 +116,11 @@ class NotificationCenter {
   ///
   /// * [content]：自定义内容，接在标题 / 正文下面；只有内容、没有标题正文时
   ///   用 [custom] 更顺手；
-  /// * [kind]：不传时新通知是 `info`，已存在的通知保持原来的类型；
+  /// * [kind]：新通知不传时默认是 `info`；但带 `content` 的自定义通知默认
+  ///   是 `plain`（不带图标、中性色），想要图标就显式传。已存在的通知保持原来的类型；
   /// * [actions]：底部右侧的操作按钮，可以给多个（`[撤销, 知道了]`），窄了自动折行；
+  /// * [duration]：这条单独的自动关闭时长；不传跟全局样式。`clearDuration: true`
+  ///   表示恢复「跟随全局」（`update` 时用来清掉之前单条设的时长）；
   /// * [style]：整条替换全局样式，只改一两项时用
   ///   `NotificationCenter.style.copyWith(...)`。
   static NotificationHandle show({
@@ -123,6 +131,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     final Object key = id ?? 'notification-${_autoId++}';
@@ -136,6 +146,8 @@ class NotificationCenter {
         kind: kind,
         actions: actions,
         onTap: onTap,
+        duration: duration,
+        clearDuration: clearDuration,
         style: style,
       );
     }
@@ -144,10 +156,15 @@ class NotificationCenter {
       title: title,
       message: message,
       content: content,
-      kind: kind ?? NotificationKind.info,
+      // 自定义内容默认不配语义图标：plain 既没有默认 IconData，也不用语义色。
+      // 显式传了 kind 就照用户的来。
+      kind:
+          kind ??
+          (content != null ? NotificationKind.plain : NotificationKind.info),
       actions: actions ?? const <NotificationAction>[],
       onTap: onTap,
       style: style,
+      duration: clearDuration ? null : duration,
     );
     _trimOverflow();
     _bump();
@@ -155,6 +172,7 @@ class NotificationCenter {
   }
 
   /// 自定义内容的通知：卡片里塞任意 Widget，适合头像 + 两行文字这种版式。
+  /// 默认 `kind` 是 `plain`（不带语义图标）；想要 i 图标这类语义外观就传 `kind`。
   ///
   /// ```dart
   /// NotificationCenter.custom(
@@ -172,6 +190,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -182,6 +202,8 @@ class NotificationCenter {
       actions: actions,
       onTap: onTap,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -194,6 +216,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -204,6 +228,8 @@ class NotificationCenter {
       actions: actions,
       onTap: onTap,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -216,6 +242,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -226,6 +254,8 @@ class NotificationCenter {
       actions: actions,
       onTap: onTap,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -238,6 +268,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -248,6 +280,8 @@ class NotificationCenter {
       actions: actions,
       onTap: onTap,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -260,6 +294,8 @@ class NotificationCenter {
     List<NotificationAction>? actions,
     VoidCallback? onTap,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -270,6 +306,8 @@ class NotificationCenter {
       actions: actions,
       onTap: onTap,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -283,6 +321,8 @@ class NotificationCenter {
     Widget? content,
     List<NotificationAction>? actions,
     Object? id,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     return show(
@@ -292,6 +332,8 @@ class NotificationCenter {
       kind: NotificationKind.loading,
       actions: actions,
       id: id,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -305,6 +347,8 @@ class NotificationCenter {
     NotificationKind? kind,
     List<NotificationAction>? actions,
     VoidCallback? onTap,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     final NotificationData? existing = _items[id];
@@ -317,6 +361,8 @@ class NotificationCenter {
       kind: kind,
       actions: actions,
       onTap: onTap,
+      duration: duration,
+      clearDuration: clearDuration,
       style: style,
     );
   }
@@ -382,6 +428,8 @@ class NotificationCenter {
     NotificationKind? kind,
     List<NotificationAction>? actions,
     VoidCallback? onTap,
+    Duration? duration,
+    bool clearDuration = false,
     NotificationStyle? style,
   }) {
     _items[old.id] = NotificationData(
@@ -393,6 +441,7 @@ class NotificationCenter {
       actions: actions ?? old.actions,
       onTap: onTap ?? old.onTap,
       style: style ?? old.style,
+      duration: clearDuration ? null : duration ?? old.duration,
       // 已经关掉的被重新 update：重新出现。
       revision: old.revision + 1,
     );

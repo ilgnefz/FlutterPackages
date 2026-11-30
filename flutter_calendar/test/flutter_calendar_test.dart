@@ -134,10 +134,7 @@ void main() {
     testWidgets('点标题展开年份列表，选中年份回到月视图', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          CalendarPanel(
-            month: DateTime(2026, 11),
-            labels: CalendarLabels.zh,
-          ),
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
         ),
       );
 
@@ -188,10 +185,7 @@ void main() {
     testWidgets('默认尺寸是收小后的 268 × 264', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          CalendarPanel(
-            month: DateTime(2026, 11),
-            labels: CalendarLabels.zh,
-          ),
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
         ),
       );
 
@@ -204,10 +198,7 @@ void main() {
     testWidgets('标题完整显示，不会被挤成省略号', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          CalendarPanel(
-            month: DateTime(2026, 12),
-            labels: CalendarLabels.zh,
-          ),
+          CalendarPanel(month: DateTime(2026, 12), labels: CalendarLabels.zh),
         ),
       );
 
@@ -217,6 +208,113 @@ void main() {
       expect(
         title.size.width,
         greaterThanOrEqualTo(title.getMaxIntrinsicWidth(double.infinity) - 0.5),
+      );
+    });
+
+    testWidgets('标题的中英混排用同一款字体', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
+        ),
+      );
+
+      final Text title = tester.widget(find.text('2026年11月'));
+      expect(title.style?.fontFamily, 'Microsoft YaHei');
+      expect(
+        title.style?.fontFamilyFallback,
+        contains('PingFang SC'),
+        reason: '非 Windows 上也要有 CJK 回退',
+      );
+    });
+
+    testWidgets('标题继承应用主题字体，数字和汉字不会各用一套', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: '微软雅黑'),
+          home: Scaffold(
+            body: Center(
+              child: CalendarPanel(
+                month: DateTime(2026, 11),
+                labels: CalendarLabels.zh,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(find.text('2026年11月')).style?.fontFamily,
+        '微软雅黑',
+      );
+    });
+
+    testWidgets('显式指定 fontFamily 时不被库的默认字体覆盖', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          CalendarPanel(
+            month: DateTime(2026, 11),
+            labels: CalendarLabels.zh,
+            style: const CalendarStyle(
+              headerTextStyle: TextStyle(fontFamily: 'MyFont'),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(find.text('2026年11月')).style?.fontFamily,
+        'MyFont',
+      );
+    });
+
+    testWidgets('面板投影居中，不再只有底部一条', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
+        ),
+      );
+
+      final DecoratedBox decorated = tester.widget(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+      );
+      final BoxDecoration decoration = decorated.decoration as BoxDecoration;
+      final BoxShadow shadow = decoration.boxShadow!.single;
+      expect(shadow.offset, Offset.zero, reason: '上下阴影必须一样');
+      expect(shadow.blurRadius, 16);
+      expect((shadow.color.a * 255).round(), lessThanOrEqualTo(30));
+
+      final Material material = tester.widget<Material>(
+        find.byKey(kCalendarPanelKey),
+      );
+      expect(material.elevation, 0, reason: '不能和自绘投影叠两层');
+      expect(material.color, Colors.transparent);
+      expect(material.borderRadius, BorderRadius.circular(12));
+    });
+
+    testWidgets('elevation 为 0 时完全没有投影', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          CalendarPanel(
+            month: DateTime(2026, 11),
+            labels: CalendarLabels.zh,
+            style: const CalendarStyle(elevation: 0),
+          ),
+        ),
+      );
+
+      expect(
+        find.byWidgetPredicate(
+          (Widget widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).boxShadow != null,
+        ),
+        findsNothing,
       );
     });
 
@@ -317,7 +415,9 @@ void main() {
 
       expect(tester.getRect(find.byKey(kCalendarPanelKey)).width, 320);
       expect(
-        tester.getSize(find.byKey(calendarDayKey(DateTime(2026, 11, 1)))).height,
+        tester
+            .getSize(find.byKey(calendarDayKey(DateTime(2026, 11, 1))))
+            .height,
         36,
       );
 
@@ -512,10 +612,7 @@ void main() {
     testWidgets('日期、标题、翻月按钮默认都是小手', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          CalendarPanel(
-            month: DateTime(2026, 11),
-            labels: CalendarLabels.zh,
-          ),
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
         ),
       );
 
@@ -528,7 +625,10 @@ void main() {
         _cursorAt(tester, _dayCellText(DateTime(2026, 12, 1))),
         SystemMouseCursors.click,
       );
-      expect(_cursorAt(tester, find.text('2026年11月')), SystemMouseCursors.click);
+      expect(
+        _cursorAt(tester, find.text('2026年11月')),
+        SystemMouseCursors.click,
+      );
       expect(
         _cursorAt(tester, find.byIcon(Icons.chevron_left)),
         SystemMouseCursors.click,
@@ -542,19 +642,13 @@ void main() {
     testWidgets('年份列表条目也是小手', (tester) async {
       await tester.pumpWidget(
         _wrap(
-          CalendarPanel(
-            month: DateTime(2026, 11),
-            labels: CalendarLabels.zh,
-          ),
+          CalendarPanel(month: DateTime(2026, 11), labels: CalendarLabels.zh),
         ),
       );
 
       await tester.tap(find.text('2026年11月'));
       await tester.pumpAndSettle();
-      expect(
-        _cursorAt(tester, find.text('2026年')),
-        SystemMouseCursors.click,
-      );
+      expect(_cursorAt(tester, find.text('2026年')), SystemMouseCursors.click);
     });
 
     testWidgets('点不了的部分不给小手：范围外日期、到头的翻月按钮', (tester) async {
@@ -617,31 +711,24 @@ void main() {
         _cursorAt(tester, _dayCellText(DateTime(2026, 11, 10))),
         SystemMouseCursors.basic,
       );
-      expect(_cursorAt(tester, find.text('2026年11月')), SystemMouseCursors.basic);
+      expect(
+        _cursorAt(tester, find.text('2026年11月')),
+        SystemMouseCursors.basic,
+      );
     });
 
     testWidgets('CalendarDateField：可用时小手，禁用时不给', (tester) async {
       await tester.pumpWidget(
         _wrap(const CalendarDateField(label: 'Date', hint: '请选择日期')),
       );
-      expect(
-        _cursorAt(tester, find.text('请选择日期')),
-        SystemMouseCursors.click,
-      );
+      expect(_cursorAt(tester, find.text('请选择日期')), SystemMouseCursors.click);
 
       await tester.pumpWidget(
         _wrap(
-          const CalendarDateField(
-            label: 'Date',
-            hint: '请选择日期',
-            enabled: false,
-          ),
+          const CalendarDateField(label: 'Date', hint: '请选择日期', enabled: false),
         ),
       );
-      expect(
-        _cursorAt(tester, find.text('请选择日期')),
-        SystemMouseCursors.basic,
-      );
+      expect(_cursorAt(tester, find.text('请选择日期')), SystemMouseCursors.basic);
     });
 
     testWidgets('CalendarDateField 也能自定义光标', (tester) async {
@@ -663,8 +750,15 @@ class _JapaneseLabels extends CalendarLabels {
   const _JapaneseLabels();
 
   @override
-  List<String> get weekdays =>
-      const <String>['月', '火', '水', '木', '金', '土', '日'];
+  List<String> get weekdays => const <String>[
+    '月',
+    '火',
+    '水',
+    '木',
+    '金',
+    '土',
+    '日',
+  ];
 
   @override
   String monthYear(int year, int month) => '$year年$month月';
