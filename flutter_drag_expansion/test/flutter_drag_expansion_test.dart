@@ -444,12 +444,9 @@ void main() {
     );
 
     final TestGesture gesture = await _beginDrag(tester, _file('a', 'a1'));
-    final Rect zone = tester.getRect(
-      find.byKey(const ValueKey<String>('file-area-zone-a')),
-    );
-    final Rect a3 = tester.getRect(_file('a', 'a3'));
-    // 第一行两格之间那 8px 的间距。
-    await gesture.moveTo(Offset(a3.right + 4, zone.top + 36));
+    final Rect a2 = tester.getRect(_file('a', 'a2'));
+    // 第一行两格之间那 8px 的间距：指针落在缝里也要有落点。
+    await gesture.moveTo(Offset(a2.left - 4, a2.center.dy));
     await tester.pumpAndSettle();
 
     expect(_placeholder(), findsOneWidget);
@@ -465,11 +462,9 @@ void main() {
     final Rect a1 = tester.getRect(_file('a', 'a1'));
     final Rect a2 = tester.getRect(_file('a', 'a2'));
     expect(a2.top - a1.bottom, 10);
-    // 3 行 + 2 个间隔（末尾不留），占位 / 条目都按这个高度算。
-    expect(
-      tester.getSize(find.byKey(const ValueKey<String>('file-stack-a'))).height,
-      3 * 44 + 2 * 10,
-    );
+    // 3 行 + 2 个间隔（末尾不留）：条目按这个几何摆，落点也按它算。
+    final Rect a3 = tester.getRect(_file('a', 'a3'));
+    expect(a3.bottom - a1.top, 3 * 44 + 2 * 10);
 
     // 指针停在两行之间的间隔里：算落到上一行后面，不是「谁都没命中」。
     final TestGesture gesture = await _beginDrag(tester, _file('a', 'a1'));
@@ -492,9 +487,7 @@ void main() {
     await tester.tap(_folder('b'));
     await tester.pumpAndSettle();
 
-    final double areaBottom = tester
-        .getRect(find.byKey(const ValueKey<String>('file-area-a')))
-        .bottom;
+    final double areaBottom = tester.getRect(_file('a', 'a3')).bottom;
     expect(tester.getRect(_folder('b')).top - areaBottom, 16);
 
     // 拖 A：占位 = 标题 + 展开区；后面那个间隔仍在，不该再加一遍。
@@ -589,28 +582,21 @@ void main() {
 
   testWidgets('展开 / 收起有高度动画，不是瞬间出现', (WidgetTester tester) async {
     await tester.pumpWidget(const _Harness());
-    // 先把 A 收起来，量折叠态的高度。
+    // 先把 A 收起来：B 会顶上去，用 B 的位置量展开区的高度。
     await tester.tap(_folder('a'));
     await tester.pumpAndSettle();
-    final double collapsed = tester
-        .getSize(find.byKey(const ValueKey<String>('file-area-a')))
-        .height;
-    expect(collapsed, 0);
+    final double collapsed = tester.getTopLeft(_folder('b')).dy;
 
-    // 展开：动画中途高度应该介于 0 和最终值之间。
+    // 展开：动画中途 B 应该已经被推下去一点，但还没到最终位置。
     await tester.tap(_folder('a'));
-    await tester.pump(); // 让 AnimatedSize 看到新 child 的尺寸
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 70));
-    final double mid = tester
-        .getSize(find.byKey(const ValueKey<String>('file-area-a')))
-        .height;
+    final double mid = tester.getTopLeft(_folder('b')).dy;
     await tester.pumpAndSettle();
-    final double full = tester
-        .getSize(find.byKey(const ValueKey<String>('file-area-a')))
-        .height;
-    expect(mid, greaterThan(0));
+    final double full = tester.getTopLeft(_folder('b')).dy;
+    expect(mid, greaterThan(collapsed));
     expect(mid, lessThan(full));
-    expect(full, 132); // 3 个文件 × 44
+    expect(full - collapsed, 132); // 3 个文件 × 44
   });
 
   testWidgets('展开下方文件夹后再展开上方，文件仍跟着自己的父文件夹', (WidgetTester tester) async {
@@ -685,14 +671,15 @@ void main() {
     await gesture.moveTo(_halfOf(tester, _file('a', 'a3'), below: true));
     await tester.pumpAndSettle();
 
-    // 拖进来多占一格：区域高度要跟着长，否则末尾那格画到外面被 B 标题盖住。
-    final Rect stack = tester.getRect(
-      find.byKey(const ValueKey<String>('file-stack-a')),
-    );
+    // 拖进来多占一格：占位要落在 a3 下面、B 标题上面，不能被 B 盖住。
+    final Rect last = tester.getRect(_file('a', 'a3'));
     final Rect placeholder = tester.getRect(_placeholder());
-    expect(stack.height, 176); // 4 格 × 44
-    expect(placeholder.bottom, lessThanOrEqualTo(stack.bottom + 0.5));
-    expect(placeholder.top, closeTo(stack.top + 132, 0.5));
+    expect(placeholder.height, 44);
+    expect(placeholder.top, closeTo(last.bottom, 0.5));
+    expect(
+      placeholder.bottom,
+      lessThanOrEqualTo(tester.getRect(_folder('b')).top + 0.5),
+    );
 
     await gesture.up();
     await tester.pumpAndSettle();
@@ -718,11 +705,10 @@ void main() {
     await tester.tap(_folder('empty'));
     await tester.pumpAndSettle();
 
+    // 展开后不该多出任何行：标题下面紧接着就是组间间隔。
     expect(
-      tester
-          .getSize(find.byKey(const ValueKey<String>('file-area-empty')))
-          .height,
-      0,
+      tester.getRect(find.byKey(const ValueKey<String>('group-gap-empty'))).top,
+      tester.getRect(_folder('empty')).bottom,
     );
     expect(find.text('拖到这里'), findsNothing);
     expect(_placeholder(), findsNothing);
@@ -763,5 +749,88 @@ void main() {
       find.byType(_Harness),
     );
     expect(state.fileIdsOf('b'), <String>['b1', 'a1', 'a2', 'a3']);
+  });
+
+  testWidgets('上千条文件只建看得见的那几十行', (WidgetTester tester) async {
+    final List<DragExpansionFolder> seed = <DragExpansionFolder>[
+      DragExpansionFolder(
+        id: 'big',
+        title: '大目录',
+        initiallyExpanded: true,
+        files: <DragExpansionFile>[
+          for (int i = 0; i < 2000; i++)
+            DragExpansionFile(id: 'f$i', title: 'f$i.txt'),
+        ],
+      ),
+    ];
+    await tester.pumpWidget(_Harness(seed: seed));
+
+    int built = tester
+        .widgetList(
+          find.byWidgetPredicate(
+            (Widget widget) =>
+                widget.key is ValueKey<String> &&
+                (widget.key! as ValueKey<String>).value.startsWith(
+                  'file-row-big-',
+                ),
+          ),
+        )
+        .length;
+    // 2000 条全建出来会明显超过这个数（视口约 570 高、一行 44）。
+    expect(built, lessThan(60));
+    expect(find.text('f1999.txt'), findsNothing);
+
+    await tester.scrollUntilVisible(_file('big', 'f1999'), 2000);
+    await tester.pumpAndSettle();
+    expect(find.text('f1999.txt'), findsOneWidget);
+    // 滚过去之后前面那些行早被回收了。
+    expect(find.text('f0.txt'), findsNothing);
+  });
+
+  testWidgets('滚动之后拖动，落点仍然对得上', (WidgetTester tester) async {
+    final List<DragExpansionFolder> seed = <DragExpansionFolder>[
+      DragExpansionFolder(
+        id: 'big',
+        title: '大目录',
+        initiallyExpanded: true,
+        files: <DragExpansionFile>[
+          for (int i = 0; i < 100; i++)
+            DragExpansionFile(id: 'f$i', title: 'f$i.txt'),
+        ],
+      ),
+    ];
+    await tester.pumpWidget(_Harness(seed: seed));
+    await tester.scrollUntilVisible(_file('big', 'f23'), 200);
+    await tester.pumpAndSettle();
+
+    // 把 f23 拖到 f25 上半区：滚动之后行坐标要按列表坐标算，不能按屏幕算。
+    await _dragOnFile(tester, _file('big', 'f23'), _file('big', 'f25'));
+
+    final _HarnessState state = tester.state<_HarnessState>(
+      find.byType(_Harness),
+    );
+    final List<String> ids = state.fileIdsOf('big');
+    expect(ids.indexOf('f23'), ids.indexOf('f25') - 1);
+    expect(ids.length, 100);
+  });
+
+  testWidgets('外层高度无界时退化成 Column，内容照样全画出来', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DragExpansionList(
+              folders: _initialFolders(),
+              onChanged: (List<DragExpansionFolder> _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // ListView 拿不到高度约束时会报错，这里应该走 Column 兜底。
+    expect(find.byType(ListView), findsNothing);
+    expect(find.text('a1.txt'), findsOneWidget);
+    expect(find.text('a3.txt'), findsOneWidget);
   });
 }

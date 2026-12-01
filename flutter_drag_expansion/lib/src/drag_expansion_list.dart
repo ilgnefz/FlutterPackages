@@ -2,20 +2,37 @@ part of '../flutter_drag_expansion.dart';
 
 /// 两级拖动列表。
 ///
-/// 文件夹标题 + 展开后的文件都直接构建在树里；拖动时被拖的文件**整格从布局
-/// 里拿掉**，落点插一块同高的占位，其余条目靠 [_AnimatedSlot] 的位移补间
-/// 走过去（不是瞬移）。展开 / 收起用 `AnimatedSize`。
+/// 渲染时把「文件夹标题 / 一个文件 / 网格里的一行 / 组间间隔」**拍平成行**，
+/// 每一行是 `ListView.builder` 的一个 item：只有看得见的那几十行会被构建，
+/// 上千条文件也不会一次性全建出来。行高由几何算出，所以落点换算、让位补间、
+/// 整组高度都还是原来那套算法。
+///
+/// 展开 / 收起按行逐格露出：文件夹里第 i 行只露出「目标高度盖过前 i 行之后的
+/// 那一段」，求和恰好等于 `总高 × 进度`，观感和原来整块 `AnimatedSize` 一样
+/// 是从下往上长出来的，但不用把整组当成一个 widget。
+///
+/// 高度无界时（外层又套了 `SingleChildScrollView` 之类）退化成 `Column`，
+/// 否则 `ListView` 拿不到高度约束会报错。
 class DragExpansionList extends StatefulWidget {
   const DragExpansionList({
     super.key,
     required this.folders,
     required this.onChanged,
     this.style = const DragExpansionStyle(),
+    this.controller,
+    this.padding = EdgeInsets.zero,
   });
 
   final List<DragExpansionFolder> folders;
   final ValueChanged<List<DragExpansionFolder>> onChanged;
   final DragExpansionStyle style;
+
+  /// 内容区的滚动控制器。要挂 `Scrollbar`（或者从外面控制滚动位置）时传进来，
+  /// 不传就由 `ListView` 用默认的 `PrimaryScrollController`。
+  final ScrollController? controller;
+
+  /// 内容内边距，作用在滚动区域里层：行宽会相应减掉左右边距。
+  final EdgeInsets padding;
 
   @override
   State<DragExpansionList> createState() => _DragExpansionListState();
@@ -26,6 +43,10 @@ class _DragExpansionListState extends State<DragExpansionList>
   final Set<String> _expanded = <String>{};
   final Set<String> _seenFolders = <String>{};
   final Set<String> _selected = <String>{};
+
+  /// 正在播展开 / 收起动画的文件夹；播完就从这里移除并销毁 controller。
+  final Map<String, AnimationController> _folds =
+      <String, AnimationController>{};
 
   /// Shift 连选的起点（上一次点过的文件）。
   String? _anchorKey;
@@ -41,6 +62,11 @@ class _DragExpansionListState extends State<DragExpansionList>
   int _columns = 1;
   double _cellWidth = 0;
   double _cellHeight = 0;
+
+  /// 本帧行列表的下标表，`findChildIndexCallback` 靠它把 key 映回新下标
+  /// ——插入 / 移除一行时，行的 State（让位动画）才能跟着条目走，而不是按
+  /// 下标顺延错位。
+  Map<Key, int> _rowIndex = <Key, int>{};
 
   /// 起拖时 0→1 的「拾起」进度，喂给浮层的阴影和缩放。
   ///
@@ -62,11 +88,16 @@ class _DragExpansionListState extends State<DragExpansionList>
       _rememberFolders(widget.folders);
       _endDrag();
       _selected.retainWhere((String key) => _findFileByKey(key) != null);
+      _dropMissingFolds();
     }
   }
 
   @override
   void dispose() {
+    for (final AnimationController controller in _folds.values) {
+      controller.dispose();
+    }
+    _folds.clear();
     _liftController?.dispose();
     _lift.dispose();
     super.dispose();
@@ -80,12 +111,74 @@ class _DragExpansionListState extends State<DragExpansionList>
     }
   }
 
+  /// 文件夹被删掉时，顺手收掉它还在跑的展开动画。
+  void _dropMissingFolds() {
+    final Set<String> alive = <String>{
+      for (final DragExpansionFolder folder in widget.folders) folder.id,
+    };
+    final List<String> gone = <String>[
+      for (final String id in _folds.keys)
+        if (!alive.contains(id)) id,
+    ];
+    for (final String id in gone) {
+      _folds.remove(id)?.dispose();
+    }
+    _expanded.retainWhere(alive.contains);
+  }
+
   bool _isExpanded(String id) => _expanded.contains(id);
 
+  /// 这一组的文件行要不要画：目标是展开，或者正在收起的动画里（还得占位）。
+  bool _rowsVisible(String id) =>
+      _expanded.contains(id) || _folds.containsKey(id);
+
+  /// 展开进度：0 = 完全收起，1 = 完全展开。
+  double _foldProgress(String id) {
+    final AnimationController? controller = _folds[id];
+    if (controller == null) return _isExpanded(id) ? 1.0 : 0.0;
+    return widget.style.curve.transform(controller.value);
+  }
+
   void _toggle(String id) {
-    setState(() {
-      if (!_expanded.remove(id)) _expanded.add(id);
+    final bool expand = !_expanded.contains(id);
+    if (expand) {
+      _expanded.add(id);
+    } else {
+      _expanded.remove(id);
+    }
+    final AnimationController controller = _folds.putIfAbsent(id, () {
+      final AnimationController created = AnimationController(
+        vsync: this,
+        duration: widget.style.duration,
+        value: expand ? 0.0 : 1.0,
+      );
+      created.addListener(_onFoldTick);
+      created.addStatusListener(
+        (AnimationStatus status) => _onFoldStatus(id, status),
+      );
+      return created;
     });
+    setState(() {});
+    if (expand) {
+      controller.forward();
+    } else {
+      controller.reverse();
+    }
+  }
+
+  void _onFoldTick() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _onFoldStatus(String id, AnimationStatus status) {
+    if (status != AnimationStatus.completed &&
+        status != AnimationStatus.dismissed) {
+      return;
+    }
+    final AnimationController? controller = _folds.remove(id);
+    controller?.dispose();
+    if (mounted) setState(() {});
   }
 
   void _setSpot(_DropSpot spot) {
@@ -248,12 +341,12 @@ class _DragExpansionListState extends State<DragExpansionList>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
+            ? math.max(1.0, constraints.maxWidth - widget.padding.horizontal)
             : 600.0;
         // 文件格和文件夹条同宽：`indent` 是**内容**的左缩进（图标 / 文字往
         // 右让，做出层级感），不参与几何计算。早先把它从宽度里减掉，文件行
         // 就比父级窄一条、右边空出 32px，看着像没对齐。
-        _fileWidth = math.max(1.0, width);
+        _fileWidth = width;
         if (style.viewMode == DragExpansionViewMode.grid) {
           _columns = math.max(
             1,
@@ -279,21 +372,276 @@ class _DragExpansionListState extends State<DragExpansionList>
           _cellWidth = _fileWidth;
           _cellHeight = style.fileHeight;
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            for (int i = 0; i < widget.folders.length; i++) ...<Widget>[
-              _buildGroup(context, widget.folders[i], i),
-              SizedBox(
-                key: ValueKey<String>('group-gap-${widget.folders[i].id}'),
-                height: style.folderSpacing,
-              ),
-            ],
-            _buildTail(context),
-          ],
+
+        final List<_RowSpec> rows = _buildRows();
+        if (!constraints.hasBoundedHeight) {
+          // 外层没给高度（比如又套了一层 SingleChildScrollView）：
+          // `ListView` 拿不到高度约束会报错，退回 Column，行为与旧版一致。
+          return Padding(
+            padding: widget.padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final _RowSpec row in rows) _buildRow(context, row),
+              ],
+            ),
+          );
+        }
+        return ListView.builder(
+          controller: widget.controller,
+          padding: widget.padding,
+          itemCount: rows.length,
+          // 行插入 / 移除时按 key 找回旧下标：让位动画的 State 跟着条目走。
+          findChildIndexCallback: (Key key) => _rowIndex[key],
+          itemBuilder: (BuildContext context, int index) =>
+              _buildRow(context, rows[index]),
         );
       },
     );
+  }
+
+  // ── 行 ──────────────────────────────────────────────────────────────────
+
+  /// 把当前状态拍平成行序列。顺序 = 标题、展开区（按槽位分行）、组间间隔。
+  List<_RowSpec> _buildRows() {
+    final DragExpansionStyle style = widget.style;
+    final List<_RowSpec> rows = <_RowSpec>[];
+    final Map<Key, int> index = <Key, int>{};
+
+    void add(_RowSpec row) {
+      index[row.key] = rows.length;
+      rows.add(row);
+    }
+
+    for (int i = 0; i < widget.folders.length; i++) {
+      final DragExpansionFolder folder = widget.folders[i];
+      if (_isDraggingFolder(folder.id)) {
+        // 被拖的组整块收成一块占位：高度 = 标题 + 展开区，和原来 Offstage
+        // 收起之后补的那块一致。
+        add(
+          _FolderPlaceholderRow(folder: folder, height: _groupHeight(folder)),
+        );
+        add(_GapRow(folderId: folder.id, height: style.folderSpacing));
+        continue;
+      }
+      add(_HeaderRow(folder: folder, index: i, height: style.folderHeight));
+      if (_rowsVisible(folder.id)) {
+        _addFileRows(folder, add);
+      }
+      add(_GapRow(folderId: folder.id, height: style.folderSpacing));
+    }
+
+    final double tail = _dragging?.isFolder == true ? style.folderHeight : 0;
+    if (tail > 0) add(_TailRow(height: tail));
+
+    _rowIndex = index;
+    return rows;
+  }
+
+  /// 一个文件夹的展开区：按槽位切成行（列表模式一行一个，网格一行 `_columns` 个）。
+  void _addFileRows(DragExpansionFolder folder, void Function(_RowSpec) add) {
+    final DragExpansionStyle style = widget.style;
+    final List<_FileSlot> slots = _slotsFor(folder);
+    if (slots.isEmpty) return;
+
+    final int perRow = style.viewMode == DragExpansionViewMode.grid
+        ? _columns
+        : 1;
+    final int count = (slots.length / perRow).ceil();
+
+    // 每行全高：最后一行后面不带间隔，和 `_contentHeight` 的公式对得上。
+    final List<double> heights = <double>[];
+    for (int r = 0; r < count; r++) {
+      final bool last = r == count - 1;
+      heights.add(
+        style.viewMode == DragExpansionViewMode.grid
+            ? _cellHeight + (last ? 0 : style.gridMainAxisSpacing)
+            : style.fileHeight + (last ? 0 : style.fileSpacing),
+      );
+    }
+    final double total = heights.fold(0.0, (double a, double b) => a + b);
+    // 展开进度换算成「露出多少高度」，再按行切分：前面的行整行露出，正在
+    // 长出来的那行露一半，后面的行高度为 0（直接不建，省得建一堆空 item）。
+    final double reveal = total * _foldProgress(folder.id);
+    double done = 0;
+
+    for (int r = 0; r < count; r++) {
+      final double full = heights[r];
+      final double visible = (reveal - done).clamp(0.0, full);
+      if (visible <= 0) break;
+      final int start = r * perRow;
+      add(
+        _FilesRow(
+          folder: folder,
+          slots: slots,
+          start: start,
+          count: math.min(perRow, slots.length - start),
+          index: r,
+          fullHeight: full,
+          height: visible,
+          anchor: Offset(
+            0,
+            style.viewMode == DragExpansionViewMode.grid
+                ? r * (_cellHeight + style.gridMainAxisSpacing)
+                : r * (style.fileHeight + style.fileSpacing),
+          ),
+          animated: style.viewMode == DragExpansionViewMode.list,
+        ),
+      );
+      done += full;
+    }
+  }
+
+  Widget _buildRow(BuildContext context, _RowSpec row) {
+    final Widget content = switch (row) {
+      _HeaderRow r => _buildFolderTile(context, r.folder, r.index),
+      _FilesRow r => _buildFilesRow(context, r),
+      _GapRow _ => const SizedBox.expand(),
+      _FolderPlaceholderRow r => _buildFolderPlaceholder(
+        context,
+        r.folder,
+        r.height,
+      ),
+      _TailRow _ => _buildTailDrop(context),
+    };
+
+    Widget body = content;
+    if (row.progress < 1) {
+      // 只露出已经长出来的那一段：内容按全高画，外层裁掉下半截。
+      body = ClipRect(
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: row.progress,
+          child: SizedBox(
+            width: double.infinity,
+            height: row.fullHeight,
+            child: body,
+          ),
+        ),
+      );
+    }
+    // 让位动画：布局已经在新的槽位上，首帧把绘制拉回旧槽位再滑过去。
+    if (row.animated) {
+      body = _AnimatedRow(
+        position: row.anchor,
+        duration: widget.style.duration,
+        curve: widget.style.curve,
+        child: body,
+      );
+    }
+
+    return SizedBox(
+      key: row.key,
+      width: double.infinity,
+      height: row.height,
+      // 拖动期间把已建出来的行保活：被拖的条目一旦滚出可视区就会被回收，
+      // `Draggable` 的 State 没了就收不到 `onDragEnd`，占位会卡住。
+      child: _RowKeepAlive(alive: _dragging != null, child: body),
+    );
+  }
+
+  Widget _buildFilesRow(BuildContext context, _FilesRow row) {
+    final DragExpansionFolder folder = row.folder;
+    final DragExpansionStyle style = widget.style;
+    // 落点 id 按槽位身份走（列表模式是文件 id），行被挪动时不会变；这一层
+    // **不能加 key**：key 一变整棵子树重建，`DragTarget` 的 State 跟着丢，
+    // 正悬停的落点就收不到松手事件。
+    final String zoneId = row.animated
+        ? 'file-area-${folder.id}-${row.slots[row.start].isPlaceholder ? 'placeholder-${row.start}' : row.slots[row.start].file!.id}'
+        : 'file-area-${folder.id}-${row.index}';
+    final Widget inner;
+
+    if (style.viewMode == DragExpansionViewMode.grid) {
+      final double stepX = _cellWidth + style.gridCrossAxisSpacing;
+      inner = Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          for (int i = 0; i < row.count; i++)
+            _AnimatedSlot(
+              key: row.slots[row.start + i].isPlaceholder
+                  ? const ValueKey<String>('file-placeholder')
+                  : ValueKey<String>(
+                      'file-slot-${folder.id}-${row.slots[row.start + i].file!.id}',
+                    ),
+              position: Offset(i * stepX, 0),
+              width: _cellWidth,
+              height: _cellHeight,
+              duration: style.duration,
+              curve: style.curve,
+              child: RepaintBoundary(
+                child: row.slots[row.start + i].isPlaceholder
+                    ? _buildFilePlaceholder(
+                        context,
+                        folder,
+                        row.slots[row.start + i].index,
+                      )
+                    : _buildFileTile(
+                        context,
+                        folder,
+                        row.slots[row.start + i].index,
+                        row.slots[row.start + i].file!,
+                      ),
+              ),
+            ),
+        ],
+      );
+    } else {
+      final _FileSlot slot = row.slots[row.start];
+      // 行高包含两行之间那段间隔，条目本身只占 `fileHeight`。
+      final Widget tile = slot.isPlaceholder
+          ? _buildFilePlaceholder(context, folder, slot.index)
+          : _buildFileTile(context, folder, slot.index, slot.file!);
+      inner = Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          height: style.fileHeight,
+          width: double.infinity,
+          // 和网格里那一格同名：外面按这个 key 找「落点占位」。
+          child: slot.isPlaceholder
+              ? KeyedSubtree(
+                  key: const ValueKey<String>('file-placeholder'),
+                  child: tile,
+                )
+              : tile,
+        ),
+      );
+    }
+
+    // 整行也是一层落点：行与行之间的间隔、网格行末那块空白都归它管，
+    // 否则指针一进空隙就没人接，占位和拖动项会一起消失。
+    return _DropZone(
+      zoneId: zoneId,
+      grab: _grab,
+      acceptsFile: true,
+      spotAt: (Offset local, Size size) => _rowSpotAt(row, local, zoneId),
+      onHover: (data, spot) => _setSpot(spot),
+      onLeave: () => _clearSpot(zoneId),
+      onDrop: _dropAtSpot,
+      // `Stack` 在空白处不命中（hitTest 返回 false），`DragTarget` 也就拿不到
+      // 事件。垫一层透明的 `ColoredBox` 把整行变成可命中。
+      child: ColoredBox(color: const Color(0x00000000), child: inner),
+    );
+  }
+
+  /// 指针落在这一行的哪个槽位。
+  ///
+  /// 列表模式一行一个槽位，上下半区决定插前还是插后（间隔里算插在后面）；
+  /// 网格模式按横坐标算列，行末的空白 / 行距都归这一行的最后一格。
+  _DropSpot _rowSpotAt(_FilesRow row, Offset local, String zoneId) {
+    final DragExpansionStyle style = widget.style;
+    if (style.viewMode == DragExpansionViewMode.grid) {
+      final double stepX = _cellWidth + style.gridCrossAxisSpacing;
+      final int col = (local.dx / stepX).floor().clamp(0, _columns - 1);
+      // 列号**按几何算、不夹到本行槽位数**：最后一行没排满时，右边那块空白
+      // 要让落点算成「本组末尾」，夹回去会变成插到最后一个文件前面。
+      final int slot = row.start + col;
+      final bool after =
+          col >= row.count || local.dx - col * stepX >= _cellWidth / 2;
+      return _spotAtSlot(row.folder, row.slots, slot, after, zoneId);
+    }
+    final bool after = local.dy >= row.fullHeight / 2;
+    return _spotAtSlot(row.folder, row.slots, row.start, after, zoneId);
   }
 
   // ── 槽位几何 ────────────────────────────────────────────────────────────
@@ -302,20 +650,6 @@ class _DragExpansionListState extends State<DragExpansionList>
   Size get _slotSize => widget.style.viewMode == DragExpansionViewMode.grid
       ? Size(_cellWidth, _cellHeight)
       : Size(_fileWidth, widget.style.fileHeight);
-
-  /// 第 [slot] 个槽位的左上角。列表是纵向堆叠，网格按行列换算。
-  Offset _slotTopLeft(int slot) {
-    final DragExpansionStyle style = widget.style;
-    if (style.viewMode == DragExpansionViewMode.list) {
-      return Offset(0, slot * (style.fileHeight + style.fileSpacing));
-    }
-    final int row = slot ~/ _columns;
-    final int col = slot % _columns;
-    return Offset(
-      col * (_cellWidth + style.gridCrossAxisSpacing),
-      row * (_cellHeight + style.gridMainAxisSpacing),
-    );
-  }
 
   /// [count] 个槽位占的高度。
   double _slotsHeight(int count) {
@@ -345,46 +679,13 @@ class _DragExpansionListState extends State<DragExpansionList>
 
   /// 整组（标题 + 展开区）的高度，也是整组拖动时占位的高度。
   ///
-  /// **不含** [DragExpansionStyle.folderSpacing]：每组后面那个间隔是单独的
-  /// `SizedBox`，被拖的那组换成占位之后它还在，算进来占位会比原位高一块。
+  /// **不含** [DragExpansionStyle.folderSpacing]：每组后面那个间隔是单独的一行，
+  /// 被拖的那组换成占位之后它还在，算进来占位会比原位高一块。
   double _groupHeight(DragExpansionFolder folder) {
     return widget.style.folderHeight + _fileAreaHeight(folder);
   }
 
   // ── 文件夹 ──────────────────────────────────────────────────────────────
-
-  Widget _buildGroup(
-    BuildContext context,
-    DragExpansionFolder folder,
-    int folderIndex,
-  ) {
-    final bool dragged = _isDraggingFolder(folder.id);
-    final bool folderSpot =
-        _dragging?.isFolder == true &&
-        _dropSpot?.folderId == folder.id &&
-        _dropSpot!.side == _DropSide.before;
-
-    return Column(
-      key: ValueKey<String>('folder-group-${folder.id}'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (dragged && folderSpot) _buildFolderPlaceholder(context, folder),
-        Offstage(
-          key: ValueKey<String>('folder-offstage-${folder.id}'),
-          offstage: dragged,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _buildFolderTile(context, folder, folderIndex),
-              _buildFileArea(context, folder),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget _buildFolderTile(
     BuildContext context,
@@ -488,151 +789,7 @@ class _DragExpansionListState extends State<DragExpansionList>
     );
   }
 
-  // ── 文件区 ──────────────────────────────────────────────────────────────
-
-  Widget _buildFileArea(BuildContext context, DragExpansionFolder folder) {
-    final bool expanded = _isExpanded(folder.id);
-    final DragExpansionStyle style = widget.style;
-    return AnimatedSize(
-      key: ValueKey<String>('file-area-${folder.id}'),
-      duration: style.duration,
-      curve: style.curve,
-      alignment: Alignment.topCenter,
-      // 拖动中新占一格时区域会长高，别把正在长出来的那格裁掉。
-      clipBehavior: Clip.none,
-      child: expanded
-          ? _buildFileStack(context, folder)
-          : const SizedBox(width: double.infinity),
-    );
-  }
-
-  /// 文件区是一层 Stack：每个格子自己定位、自己补间。
-  ///
-  /// 用 Stack + 显式坐标而不是 Column / Wrap，是因为拖动时槽位会被「插一块
-  /// 占位、拔掉被拖项」反复改：布局式排布只能瞬移，而这里每个格子都能从
-  /// 旧坐标滑到新坐标。网格占位也因此天然是一格宽。
-  Widget _buildFileStack(BuildContext context, DragExpansionFolder folder) {
-    final List<_FileSlot> slots = _slotsFor(folder);
-    final double height = _contentHeight(folder);
-    if (slots.isEmpty) {
-      // 没有文件的文件夹展开后就是空的：不画占位框，往这里放只能丢到标题上。
-      return SizedBox(height: height);
-    }
-
-    final Size size = _slotSize;
-    final DragExpansionStyle style = widget.style;
-    final String areaZone = 'file-area-${folder.id}';
-    return SizedBox(
-      key: ValueKey<String>('file-stack-${folder.id}'),
-      height: height,
-      // 整块文件区也是一个落点（兜底）：格子之间的缝、最后一行没排满的空白
-      // 都归它管，否则指针一进空隙就没人接，占位和拖动项会一起消失。
-      child: _DropZone(
-        key: ValueKey<String>('file-area-zone-${folder.id}'),
-        zoneId: areaZone,
-        grab: _grab,
-        acceptsFile: true,
-        spotAt: (Offset local, Size s) => _fileSpotAt(folder, local, s),
-        onHover: (data, spot) => _setSpot(spot),
-        onLeave: () => _clearSpot(areaZone),
-        onDrop: _dropAtSpot,
-        // `Stack` 在空白处不命中（hitTest 返回 false），`DragTarget` 也就拿不到
-        // 事件。垫一层透明的 `ColoredBox` 把整块区域变成可命中。
-        child: ColoredBox(
-          color: const Color(0x00000000),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              for (int i = 0; i < slots.length; i++)
-                _AnimatedSlot(
-                  key: slots[i].isPlaceholder
-                      ? const ValueKey<String>('file-placeholder')
-                      : ValueKey<String>(
-                          'file-slot-${folder.id}-${slots[i].file!.id}',
-                        ),
-                  position: _slotTopLeft(i),
-                  width: size.width,
-                  height: size.height,
-                  duration: style.duration,
-                  curve: style.curve,
-                  child: RepaintBoundary(
-                    child: slots[i].isPlaceholder
-                        ? _buildFilePlaceholder(context, folder, slots[i].index)
-                        : _buildFileTile(
-                            context,
-                            folder,
-                            slots[i].index,
-                            slots[i].file!,
-                          ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 指针落在文件区的哪一格：把坐标还原成槽位，行末空白 / 格子下方的空格
-  /// 都算「这一组的末尾」。
-  _DropSpot _fileSpotAt(DragExpansionFolder folder, Offset local, Size size) {
-    final DragExpansionStyle style = widget.style;
-    final String zoneId = 'file-area-${folder.id}';
-    final List<_FileSlot> slots = _slotsFor(folder);
-    if (slots.isEmpty) {
-      return _DropSpot(zoneId: zoneId, folderId: folder.id, index: 0);
-    }
-
-    if (style.viewMode == DragExpansionViewMode.list) {
-      final double step = style.fileHeight + style.fileSpacing;
-      final double within = local.dy.clamp(
-        0.0,
-        math.max(0.0, size.height - 0.01),
-      );
-      final int slot = (within / step).floor().clamp(0, slots.length - 1);
-      // 落在两行之间那道间隔里算「在该行后面」。
-      final bool after = within - slot * step >= style.fileHeight / 2;
-      return _spotAtSlot(folder, slots, slot, after, zoneId);
-    }
-
-    final double stepX = _cellWidth + style.gridCrossAxisSpacing;
-    final double stepY = _cellHeight + style.gridMainAxisSpacing;
-    // 行号只按几何算、不按槽位数夹：占位还没插进去时槽位少一格，按槽位算会把
-    // 最后一行整个夹掉，落点又跑回上一行。
-    final int col = (local.dx / stepX).floor().clamp(0, _columns - 1);
-    final int row = math.max(0, (local.dy / stepY).floor());
-    // 指针在这一格的右半边（含行末那块空白）就插到它后面。
-    final bool after = local.dx - col * stepX >= _cellWidth / 2;
-    return _spotAtSlot(folder, slots, row * _columns + col, after, zoneId);
-  }
-
-  _DropSpot _spotAtSlot(
-    DragExpansionFolder folder,
-    List<_FileSlot> slots,
-    int slot,
-    bool after,
-    String zoneId,
-  ) {
-    if (slot >= slots.length) {
-      return _DropSpot(
-        zoneId: zoneId,
-        folderId: folder.id,
-        index: folder.files.length,
-        side: _DropSide.after,
-      );
-    }
-    final _FileSlot target = slots[slot];
-    // 占位自己就代表「插到第 index 个之前」，停在自己的右 / 下半边不用再 +1。
-    final int index = target.isPlaceholder
-        ? target.index
-        : target.index + (after ? 1 : 0);
-    return _DropSpot(
-      zoneId: zoneId,
-      folderId: folder.id,
-      index: index,
-      side: after ? _DropSide.after : _DropSide.before,
-    );
-  }
+  // ── 文件 ────────────────────────────────────────────────────────────────
 
   /// 当前要渲染的槽位序列：被拖的文件整格不出现，落点位置插一个 null。
   ///
@@ -662,6 +819,34 @@ class _DragExpansionListState extends State<DragExpansionList>
     }
     if (!placed) slots.add(_FileSlot.placeholder(folder.files.length));
     return slots;
+  }
+
+  _DropSpot _spotAtSlot(
+    DragExpansionFolder folder,
+    List<_FileSlot> slots,
+    int slot,
+    bool after,
+    String zoneId,
+  ) {
+    if (slot >= slots.length) {
+      return _DropSpot(
+        zoneId: zoneId,
+        folderId: folder.id,
+        index: folder.files.length,
+        side: _DropSide.after,
+      );
+    }
+    final _FileSlot target = slots[slot];
+    // 占位自己就代表「插到第 index 个之前」，停在自己的右 / 下半边不用再 +1。
+    final int index = target.isPlaceholder
+        ? target.index
+        : target.index + (after ? 1 : 0);
+    return _DropSpot(
+      zoneId: zoneId,
+      folderId: folder.id,
+      index: index,
+      side: after ? _DropSide.after : _DropSide.before,
+    );
   }
 
   Widget _buildFileTile(
@@ -790,12 +975,12 @@ class _DragExpansionListState extends State<DragExpansionList>
   Widget _buildFolderPlaceholder(
     BuildContext context,
     DragExpansionFolder folder,
+    double height,
   ) {
     final DragExpansionStyle style = widget.style;
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final String zoneId = _dropSpot?.zoneId ?? 'folder-placeholder';
-    final double height = _groupHeight(folder);
     return SizedBox(
       key: const ValueKey<String>('folder-placeholder'),
       width: double.infinity,
@@ -824,36 +1009,26 @@ class _DragExpansionListState extends State<DragExpansionList>
     );
   }
 
-  Widget _buildTail(BuildContext context) {
+  Widget _buildTailDrop(BuildContext context) {
     final DragExpansionStyle style = widget.style;
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     const String zoneId = 'folder-tail';
-    final bool active = _dragging?.isFolder == true;
-    return SizedBox(
-      key: const ValueKey<String>('folder-tail'),
-      width: double.infinity,
-      height: active ? style.folderHeight : 0,
-      child: active
-          ? _DropZone(
-              key: const ValueKey<String>('folder-tail-inner'),
-              zoneId: zoneId,
-              grab: _grab,
-              acceptsFolder: true,
-              onHover: (data, s) =>
-                  _setSpot(const _DropSpot(zoneId: zoneId, folderId: null)),
-              onLeave: () => _clearSpot(zoneId),
-              onDrop: _dropAtSpot,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: (style.dropIndicatorColor ?? scheme.primary).withAlpha(
-                    20,
-                  ),
-                  borderRadius: BorderRadius.circular(style.radius),
-                ),
-              ),
-            )
-          : const SizedBox.shrink(),
+    return _DropZone(
+      key: const ValueKey<String>('folder-tail-inner'),
+      zoneId: zoneId,
+      grab: _grab,
+      acceptsFolder: true,
+      onHover: (data, s) =>
+          _setSpot(const _DropSpot(zoneId: zoneId, folderId: null)),
+      onLeave: () => _clearSpot(zoneId),
+      onDrop: _dropAtSpot,
+      child: Container(
+        decoration: BoxDecoration(
+          color: (style.dropIndicatorColor ?? scheme.primary).withAlpha(20),
+          borderRadius: BorderRadius.circular(style.radius),
+        ),
+      ),
     );
   }
 
@@ -1104,6 +1279,157 @@ class _DragExpansionListState extends State<DragExpansionList>
   }
 }
 
+// ── 行模型 ────────────────────────────────────────────────────────────────
+
+/// 一行：ListView 的一个 item。
+///
+/// [height] 是实际布局高度（展开动画里会被裁短），[fullHeight] 是完整高度，
+/// 两者之比就是 [progress]；[anchor] 是这一行在「文件夹展开区」里的目标位置，
+/// 只有列表模式的文件行需要它来算让位补间。
+sealed class _RowSpec {
+  const _RowSpec();
+
+  Key get key;
+  double get fullHeight;
+  double get height;
+  double get progress;
+  Offset get anchor;
+  bool get animated;
+}
+
+class _HeaderRow extends _RowSpec {
+  const _HeaderRow({
+    required this.folder,
+    required this.index,
+    required this.height,
+  });
+
+  final DragExpansionFolder folder;
+  final int index;
+
+  @override
+  final double height;
+  @override
+  double get fullHeight => height;
+  @override
+  double get progress => 1;
+  @override
+  Offset get anchor => Offset.zero;
+  @override
+  bool get animated => false;
+  @override
+  Key get key => ValueKey<String>('folder-row-${folder.id}');
+}
+
+class _FilesRow extends _RowSpec {
+  const _FilesRow({
+    required this.folder,
+    required this.slots,
+    required this.start,
+    required this.count,
+    required this.index,
+    required this.fullHeight,
+    required this.height,
+    required this.anchor,
+    required this.animated,
+  });
+
+  final DragExpansionFolder folder;
+
+  /// 这个文件夹当前完整的槽位序列（含占位），落点换算要用。
+  final List<_FileSlot> slots;
+
+  /// 这一行第一个槽位在 [slots] 里的下标。
+  final int start;
+
+  /// 这一行有几个槽位（网格最后一行可能不满）。
+  final int count;
+
+  /// 这一行是本组展开区的第几行。
+  final int index;
+
+  @override
+  final double fullHeight;
+  @override
+  final double height;
+  @override
+  final Offset anchor;
+
+  /// 列表模式的行要「滑过去」，网格的格子自己在行内横向补间。
+  @override
+  final bool animated;
+
+  @override
+  double get progress => fullHeight <= 0 ? 0 : height / fullHeight;
+
+  @override
+  Key get key {
+    if (animated) {
+      final _FileSlot slot = slots[start];
+      final String id = slot.isPlaceholder
+          ? 'placeholder-$start'
+          : slot.file!.id;
+      return ValueKey<String>('file-row-${folder.id}-$id');
+    }
+    return ValueKey<String>('grid-row-${folder.id}-$index');
+  }
+}
+
+class _GapRow extends _RowSpec {
+  const _GapRow({required this.folderId, required this.height});
+
+  final String folderId;
+
+  @override
+  final double height;
+  @override
+  double get fullHeight => height;
+  @override
+  double get progress => 1;
+  @override
+  Offset get anchor => Offset.zero;
+  @override
+  bool get animated => false;
+  @override
+  Key get key => ValueKey<String>('group-gap-$folderId');
+}
+
+class _FolderPlaceholderRow extends _RowSpec {
+  const _FolderPlaceholderRow({required this.folder, required this.height});
+
+  final DragExpansionFolder folder;
+
+  @override
+  final double height;
+  @override
+  double get fullHeight => height;
+  @override
+  double get progress => 1;
+  @override
+  Offset get anchor => Offset.zero;
+  @override
+  bool get animated => false;
+  @override
+  Key get key => ValueKey<String>('folder-placeholder-row-${folder.id}');
+}
+
+class _TailRow extends _RowSpec {
+  const _TailRow({required this.height});
+
+  @override
+  final double height;
+  @override
+  double get fullHeight => height;
+  @override
+  double get progress => 1;
+  @override
+  Offset get anchor => Offset.zero;
+  @override
+  bool get animated => false;
+  @override
+  Key get key => const ValueKey<String>('folder-tail');
+}
+
 /// 一个槽位：文件，或者落点占位。
 @immutable
 class _FileSlot {
@@ -1117,7 +1443,7 @@ class _FileSlot {
   final bool isPlaceholder;
 }
 
-/// 槽位容器：位置变了就从旧位置补间到新位置。
+/// 一行里的格子：位置变了就从旧位置补间到新位置（网格的横向让位）。
 ///
 /// 布局本身按**新位置**摆（Stack + Positioned），首帧用 [Transform.translate]
 /// 把绘制拉回旧位置再滑到 0，所以看起来是「慢慢挪过去」。动画中途又变位置
@@ -1133,7 +1459,7 @@ class _AnimatedSlot extends StatefulWidget {
     required this.child,
   });
 
-  /// 目标左上角（相对文件区 Stack）。
+  /// 目标左上角（相对这一行的 Stack）。
   final Offset position;
   final double width;
   final double height;
@@ -1219,5 +1545,127 @@ class _AnimatedSlotState extends State<_AnimatedSlot>
       height: widget.height,
       child: Transform.translate(offset: _offset, child: widget.child),
     );
+  }
+}
+
+/// 整行让位：条目换了槽位，就从旧槽位滑到新槽位。
+///
+/// 行本身由 `ListView` 按新顺序摆好，这里只贴一层 `Transform`——首帧画在
+/// 旧位置，几帧内滑到位。和 [_AnimatedSlot] 是同一套思路，只是一个在
+/// `Stack` 里动、一个跟着列表行动。
+class _AnimatedRow extends StatefulWidget {
+  const _AnimatedRow({
+    required this.position,
+    required this.duration,
+    required this.curve,
+    required this.child,
+  });
+
+  /// 目标位置（文件夹展开区坐标）。
+  final Offset position;
+  final Duration duration;
+  final Curve curve;
+  final Widget child;
+
+  @override
+  State<_AnimatedRow> createState() => _AnimatedRowState();
+}
+
+class _AnimatedRowState extends State<_AnimatedRow>
+    with TickerProviderStateMixin {
+  Offset _from = Offset.zero;
+  Offset _to = Offset.zero;
+  AnimationController? _controller;
+
+  @override
+  void didUpdateWidget(covariant _AnimatedRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position == widget.position) return;
+    _from = _offset + (oldWidget.position - widget.position);
+    _to = Offset.zero;
+    if (widget.duration <= Duration.zero) {
+      _controller?.dispose();
+      _controller = null;
+      _from = Offset.zero;
+      return;
+    }
+    _run();
+    _rebuild();
+  }
+
+  void _run() {
+    final AnimationController? existing = _controller;
+    if (existing == null) {
+      _controller = AnimationController(vsync: this, duration: widget.duration)
+        ..addListener(_rebuild)
+        ..addStatusListener(_onStatus)
+        ..forward();
+      return;
+    }
+    existing
+      ..duration = widget.duration
+      ..forward(from: 0);
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (!status.isCompleted) return;
+    _from = Offset.zero;
+    _controller?.dispose();
+    _controller = null;
+    _rebuild();
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
+  }
+
+  Offset get _offset {
+    final AnimationController? controller = _controller;
+    if (controller == null) return _from;
+    return Offset.lerp(_from, _to, widget.curve.transform(controller.value))!;
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.translate(offset: _offset, child: widget.child);
+  }
+}
+
+/// 拖动期间把行保活。
+///
+/// `ListView` 会把滚出可视区的行回收掉；被拖的那一行如果正好被回收，
+/// `Draggable` 的 State 跟着销毁，`onDragEnd` 就不会来，占位会一直卡着。
+/// 只在拖动期间接管，松手后立刻释放。
+class _RowKeepAlive extends StatefulWidget {
+  const _RowKeepAlive({required this.alive, required this.child});
+
+  final bool alive;
+  final Widget child;
+
+  @override
+  State<_RowKeepAlive> createState() => _RowKeepAliveState();
+}
+
+class _RowKeepAliveState extends State<_RowKeepAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => widget.alive;
+
+  @override
+  void didUpdateWidget(covariant _RowKeepAlive oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.alive != widget.alive) updateKeepAlive();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

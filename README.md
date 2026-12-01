@@ -10,7 +10,7 @@
 | [`flutter_calendar`](flutter_calendar)                         | 单月日期选择：日期输入框、日历面板、年份选择，以及带上下左右定位的 `showDatePicker()`                                                      | 0.2.2 |
 | [`flutter_color_picker`](flutter_color_picker)                 | Material 颜色选择器：饱和度 / 明度框、色相滑块、十六进制输入，另带锚定按钮和 `showColorPicker()`                                           | 0.0.1 |
 | [`flutter_context_menu`](flutter_context_menu)                 | 级联右键菜单：任意层级嵌套、靠边自动换向、键盘导航、展开动画                                                                               | 0.8.1 |
-| [`flutter_drag_expansion`](flutter_drag_expansion)             | 两级拖动列表：ExpansionTile 风格文件夹可展开排序，文件列表 / 网格可切换，支持多选整组拖动、跨文件夹移动、两级间距可调                        | 0.5.0 |
+| [`flutter_drag_expansion`](flutter_drag_expansion)             | 两级拖动列表：ExpansionTile 风格文件夹可展开排序，文件列表 / 网格可切换，支持多选整组拖动、跨文件夹移动、两级间距可调、逐行虚拟化           | 0.6.0 |
 | [`flutter_dropdown`](flutter_dropdown)                         | 下拉菜单：`TextDropdown`（自带输入框 + 列表）与 `AnchoredDropdown`（任意组件当触发器、面板锚在旁边），三种展开动画                         | 1.0.6 |
 | [`flutter_multi_select_reorder`](flutter_multi_select_reorder) | 多选拖拽排序列表与网格：Ctrl / Shift 多选、整组拖动排序                                                                                     | 0.0.1 |
 | [`flutter_notification`](flutter_notification)                 | 全局应用内通知：静态 `NotificationCenter`、挂在 `MaterialApp.builder` 上的 `NotificationHost`、六个方位、自动消失 + 悬停暂停、可更新的句柄 | 0.4.1 |
