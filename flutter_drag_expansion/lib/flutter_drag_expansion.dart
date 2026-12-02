@@ -24,6 +24,12 @@
 ///
 /// 数据是受控的：`onChanged` 回一份新的完整列表，调用方 `setState` 再传回来；
 /// 只有展开状态和选中状态由组件自己记住（`initiallyExpanded` 只决定第一次挂载）。
+///
+/// 想保留自己的条目样式（勾选框、改名前后对比、缩略图），给每个
+/// [DragExpansionFile] 传 `builder`：组件只负责分组、展开、拖动和落点，这一格
+/// 的内容换你给的 widget，尺寸仍由 `fileHeight` / `gridMainAxisExtent` 约束。
+/// 文件夹标题同理，给 [DragExpansionFolder] 传 `builder` 自己拼（比如加个
+/// 重命名的编辑图标）；展开箭头仍由组件按 `expandIcon` 画在行尾。
 library;
 
 import 'dart:async';

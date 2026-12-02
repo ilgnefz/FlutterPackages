@@ -80,7 +80,14 @@ class _DropZone extends StatelessWidget {
   final _GrabOffset grab;
   final void Function(_DragPayload data, _DropSpot spot) onHover;
   final VoidCallback onLeave;
-  final ValueChanged<_DragPayload> onDrop;
+
+  /// 松手回调带上 [DragTargetDetails]：里面的 `offset` 是浮层左上角在屏幕上的
+  /// 位置，落位动画要拿它当起点（跟手浮层会在 `onDragEnd` 之后被 Flutter 移除）。
+  final void Function(
+    _DragPayload data,
+    DragTargetDetails<_DragPayload> details,
+  )
+  onDrop;
   final Widget child;
   final bool acceptsFile;
   final bool acceptsFolder;
@@ -92,7 +99,11 @@ class _DropZone extends StatelessWidget {
   /// 不满，如果只有格子自己是落点，指针一进这些空隙就「谁都没命中」——占位
   /// 和正在拖的那一项会一起凭空消失。这层兜底把空隙里的指针也映射到最近的
   /// 槽位上。
-  final _DropSpot Function(Offset local, Size size)? spotAt;
+  ///
+  /// 给的是**指针的全局坐标**，不是局部坐标：局部坐标会被祖先 `Transform`
+  /// （让位动画）带偏，动画期间指针不动、坐标却在每帧变，落点跟着来回翻。
+  /// 返回 null 表示「这次不参与判断」，退回上 / 下半区那套。
+  final _DropSpot? Function(Offset global, Size size)? spotAt;
 
   bool _accepts(_DragPayload data) =>
       data.isFolder ? acceptsFolder : acceptsFile;
@@ -108,8 +119,9 @@ class _DropZone extends StatelessWidget {
         // `details.offset` 是**浮层左上角**（`指针 − 起拖锚点`），不是指针：
         // 锚点策略被换成了「锚在条目左上角」，不加回去就会整体偏一个锚点，
         // 半区判断随之偏、落点差一格。
-        final Offset local = box.globalToLocal(grab.pointerOf(details.offset));
-        final _DropSpot? resolved = spotAt?.call(local, box.size);
+        final Offset pointer = grab.pointerOf(details.offset);
+        final Offset local = box.globalToLocal(pointer);
+        final _DropSpot? resolved = spotAt?.call(pointer, box.size);
         if (resolved != null) {
           onHover(details.data, resolved);
           return;
@@ -128,7 +140,7 @@ class _DropZone extends StatelessWidget {
       },
       onLeave: (_) => onLeave(),
       onAcceptWithDetails: (DragTargetDetails<_DragPayload> details) =>
-          onDrop(details.data),
+          onDrop(details.data, details),
       builder: (
         BuildContext context,
         List<_DragPayload?> candidate,
