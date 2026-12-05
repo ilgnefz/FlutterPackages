@@ -902,8 +902,14 @@ class _MultiSelectDragViewState extends State<_MultiSelectDragView>
     } else if (_ctrlDown || widget.style.mode == MultiSelectMode.multiple) {
       controller.toggle(index);
     } else if (controller.isSelected(index)) {
-      // 单选模式：第一次点击选中，再点同一个条目就是取消选中。
-      controller.deselect(index);
+      // 单选模式：只有它本来就是唯一选中项时，再点才取消选中。
+      // 已经选中多项时单击其中一项表示「就选它一个」，其余（含当前视图
+      // 看不见的那些）都清掉 —— 否则点了半天还是那一批。
+      if (controller.selectedIds.length == 1) {
+        controller.deselect(index);
+      } else {
+        controller.setSelection(<int>[index]);
+      }
     } else {
       controller.setSelection(<int>[index]);
     }

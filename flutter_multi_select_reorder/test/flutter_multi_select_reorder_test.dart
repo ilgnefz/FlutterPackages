@@ -326,6 +326,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('选中多项后单击其中一项（已选中）只留它一个', (tester) async {
+    final MultiSelectController controller = MultiSelectController();
+    await tester.pumpWidget(_Harness(items: _items, controller: controller));
+
+    await tester.tap(tileFinder('A'));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(tileFinder('C'));
+    await tester.pump();
+    await tester.tap(tileFinder('D'));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(controller.selectedIndices, <int>[0, 2, 3]);
+
+    // 不按修饰键点一个「已选中」的条目：不是取消它，而是把其余的清掉。
+    await tester.tap(tileFinder('C'));
+    await tester.pump();
+    expect(controller.selectedIndices, <int>[2]);
+
+    // 只剩它一个时再点，才回到「取消选中」。
+    await tester.tap(tileFinder('C'));
+    await tester.pump();
+    expect(controller.selectedIndices, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Shift 从锚点追加一段范围', (tester) async {
     final MultiSelectController controller = MultiSelectController();
     await tester.pumpWidget(_Harness(items: _items, controller: controller));
