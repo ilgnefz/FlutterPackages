@@ -1792,6 +1792,39 @@ void main() {
     expect(seen['a1']!.index, 2);
   });
 
+  testWidgets('再点一次已选中的文件就取消选中', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      _Harness(
+        fileContent:
+            (
+              BuildContext context,
+              String fileId,
+              DragExpansionFileSelection selection,
+            ) => Text('custom-$fileId-${selection.selected ? 'on' : 'off'}'),
+      ),
+    );
+
+    await tester.tap(_file('a', 'a2'));
+    await tester.pumpAndSettle();
+    expect(find.text('custom-a2-on'), findsOneWidget);
+
+    // 它本来就是唯一选中项，再点一次就是「点掉」——选中状态得能点回来。
+    await tester.tap(_file('a', 'a2'));
+    await tester.pumpAndSettle();
+    expect(find.text('custom-a2-off'), findsOneWidget);
+
+    // 多选时单击其中一项仍然是「收敛到这一项」，不是取消选中。
+    await tester.tap(_file('a', 'a1'));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(_file('a', 'a3'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.tap(_file('a', 'a1'));
+    await tester.pumpAndSettle();
+    expect(find.text('custom-a1-on'), findsOneWidget);
+    expect(find.text('custom-a3-off'), findsOneWidget);
+  });
+
   testWidgets('跨文件夹拖完之后，被拖的文件仍然是选中的', (WidgetTester tester) async {
     await tester.pumpWidget(
       _Harness(

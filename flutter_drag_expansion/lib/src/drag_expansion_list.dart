@@ -478,12 +478,19 @@ class _DragExpansionListState extends State<DragExpansionList>
     }
     setState(() {
       _anchorKey = key;
-      if (!multi) {
+      if (multi) {
+        if (!_selected.remove(key)) _selected.add(key);
+        return;
+      }
+      // 再点一次「已经选中的那一项」就取消选中：选中状态得能点掉。
+      // 之前不管点几次都是「清空 + 选中这一项」，选错了只能 Ctrl 点回来。
+      // 多选时仍然收敛到这一项——从一堆里挑一个是常见语义，不在这里取消。
+      if (_selected.length == 1 && _selected.contains(key)) {
+        _selected.remove(key);
+      } else {
         _selected
           ..clear()
           ..add(key);
-      } else if (!_selected.remove(key)) {
-        _selected.add(key);
       }
     });
   }
@@ -1432,9 +1439,10 @@ class _DragExpansionListState extends State<DragExpansionList>
         ),
         onDragEnd: (DraggableDetails details) =>
             _onDraggableEnd(payload, details),
-        child: GestureDetector(
+        child: _TapSurface(
           onTap: () => _toggle(folder.id),
-          child: MouseRegion(cursor: SystemMouseCursors.click, child: tile),
+          radius: radius,
+          child: tile,
         ),
       ),
     );
@@ -1622,9 +1630,10 @@ class _DragExpansionListState extends State<DragExpansionList>
         ),
         onDragEnd: (DraggableDetails details) =>
             _onDraggableEnd(payload, details),
-        child: GestureDetector(
+        child: _TapSurface(
           onTap: () => _onFileTap(file.id),
-          child: MouseRegion(cursor: SystemMouseCursors.click, child: tile),
+          radius: radius,
+          child: tile,
         ),
       ),
     );
@@ -2799,6 +2808,43 @@ class _AnimatedRowState extends State<_AnimatedRow>
   @override
   Widget build(BuildContext context) {
     return Transform.translate(offset: _offset, child: widget.child);
+  }
+}
+
+/// 文件 / 标题的点击热区：一层透明 `Material` + `InkWell`。
+///
+/// 原来直接挂 `GestureDetector`：按下到抬起之间没有任何反馈，选中底色又是
+/// 整块瞬间切过去，看着就是「啪一下变色」。换成 `InkWell` 之后按下先起一圈
+/// 涟漪，底色再叠上来，手感才是「点到了这一格」。
+///
+/// 自己带一层 `Material`（透明），不指望外层有：这个组件可能被塞进任何容器，
+/// 没有祖先 `Material` 时 `InkWell` 不画水波纹（也不报错），那等于白换。
+/// 圆角跟着条目走，涟漪才不会被裁成方角。
+class _TapSurface extends StatelessWidget {
+  const _TapSurface({
+    required this.onTap,
+    required this.radius,
+    required this.child,
+  });
+
+  final VoidCallback onTap;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      // 这层 Material 只是给 InkWell 提供一块画布，别顺手把默认文字样式
+      // （bodyMedium）塞进来：条目内容可能依赖外层的 DefaultTextStyle。
+      textStyle: DefaultTextStyle.of(context).style,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: radius,
+        mouseCursor: SystemMouseCursors.click,
+        child: child,
+      ),
+    );
   }
 }
 
